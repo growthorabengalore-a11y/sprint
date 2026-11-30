@@ -1,88 +1,89 @@
 import { forwardRef } from 'react';
 import { fmtDate, nowStamp } from '../utils/format';
 
-export type EmployeeLeadUpdateReportRow = {
+export type EmployeeLeadUpdatesReportRow = {
   id: string;
   employeeName: string;
   employeeCode: string;
   dateKey: string;
   leadCount: number;
-  leads: { assignedTo: string; leadStatus: 'Cold' | 'Warm' | 'Hot'; paymentStatus: string; leadCount?: number }[];
+  leads: {
+    phone: string;
+    companyName: string;
+    email: string;
+    scopeOfWork: string;
+    paidUpCapital: string;
+    requirement: string;
+    assignedTo: string;
+    remarks: string;
+    documents: { id: string; name: string; mimeType: string }[];
+    leadCount?: number;
+  }[];
   createdAt: string;
 };
 
-const cell: React.CSSProperties = { border: '1px solid #cfd6e4', padding: '8px 10px', fontSize: 13, textAlign: 'left', verticalAlign: 'top', overflowWrap: 'anywhere' };
-const statusScore = { Cold: 33, Warm: 67, Hot: 100 } as const;
-const submittedAt = (value: string) => new Date(value).toLocaleString('en-IN', {
-  timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
-});
+const upper = (value: string | number | undefined) => String(value ?? '—').toLocaleUpperCase();
+const cell: React.CSSProperties = {
+  border: '1px solid #cfd6e4', padding: '7px 8px', fontSize: 11,
+  textAlign: 'left', verticalAlign: 'top', overflowWrap: 'anywhere',
+};
 
-const EmployeeLeadUpdatesPng = forwardRef<HTMLDivElement, { from: string; to: string; items: EmployeeLeadUpdateReportRow[]; name?: string }>(({ from, to, items, name }, ref) => {
-  const employees = items.reduce((groups, item) => {
-    const key = item.employeeCode;
-    const group = groups.get(key) || { employeeName: item.employeeName, employeeCode: item.employeeCode, leads: [] };
-    group.leads.push(...item.leads.map((lead, index) => ({ ...lead, item, label: `Lead ${index + 1}` })));
+const EmployeeLeadUpdatesPng = forwardRef<HTMLDivElement, {
+  from: string;
+  to: string;
+  items: EmployeeLeadUpdatesReportRow[];
+  name?: string;
+}>(({ from, to, items, name }, ref) => {
+  const grouped = items.reduce((groups, item) => {
+    const key = item.employeeCode || item.employeeName;
+    const group = groups.get(key) || { name: item.employeeName, code: item.employeeCode, leads: [] as { item: EmployeeLeadUpdatesReportRow; lead: EmployeeLeadUpdatesReportRow['leads'][number] }[] };
+    item.leads.forEach((lead) => group.leads.push({ item, lead }));
     groups.set(key, group);
     return groups;
-  }, new Map<string, {
-    employeeName: string;
-    employeeCode: string;
-    leads: (EmployeeLeadUpdateReportRow['leads'][number] & {
-      item: EmployeeLeadUpdateReportRow;
-      label: string;
-    })[];
-  }>());
-  const employeeGroups = [...employees.values()];
-  const totals = employeeGroups.flatMap((employee) => employee.leads).reduce((result, lead) => {
-    const count = lead.leadCount || 1;
-    result.total += count;
-    result[lead.leadStatus] += count;
-    result.performancePoints += statusScore[lead.leadStatus] * count;
-    return result;
-  }, { total: 0, Cold: 0, Warm: 0, Hot: 0, performancePoints: 0 });
-  const performance = totals.total ? `${(totals.performancePoints / totals.total).toFixed(2)}%` : '0.00%';
+  }, new Map<string, { name: string; code: string; leads: { item: EmployeeLeadUpdatesReportRow; lead: EmployeeLeadUpdatesReportRow['leads'][number] }[] }>());
+  const employees = [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const totalLeads = employees.reduce((total, employee) => total + employee.leads.reduce((count, row) => count + (row.lead.leadCount || 1), 0), 0);
+
   return (
-  <div ref={ref} style={{ width: 1100, background: '#fff', fontFamily: 'Arial, sans-serif', color: '#1b2437', padding: 18 }}>
-    <header style={{ background: '#9f1239', color: '#fff', padding: '16px 20px' }}>
-      <div style={{ fontSize: 12, fontWeight: 700 }}>GROWTHORA · EMPLOYEE LEAD MANAGEMENT</div>
-      <div style={{ marginTop: 4, fontSize: 24, fontWeight: 800 }}>{name ? `${name} · Lead Report` : 'Employee Lead Updates Report'}</div>
-      <div style={{ marginTop: 5, fontSize: 13 }}>Period: {from && to ? `${fmtDate(from)} – ${fmtDate(to)}` : 'All submitted dates'}</div>
-    </header>
-    <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
-      {[
-        ['Total Leads', totals.total, '#9f1239'],
-        ['Cold Leads', totals.Cold, '#475569'],
-        ['Warm Leads', totals.Warm, '#b45309'],
-        ['Hot Leads', totals.Hot, '#15803d'],
-        ['Total Performance', performance, '#1d4ed8'],
-      ].map(([label, value, color]) => (
-        <div key={String(label)} style={{ flex: 1, border: '1px solid #cfd6e4', borderRadius: 6, padding: '9px 10px', background: '#f8fafc' }}>
-          <div style={{ color: '#64748b', fontSize: 11, fontWeight: 700, textTransform: 'uppercase' }}>{label}</div>
-          <div style={{ marginTop: 4, color: String(color), fontSize: 21, fontWeight: 800 }}>{value}</div>
-        </div>
-      ))}
-    </div>
-    <table style={{ width: '100%', marginTop: 14, borderCollapse: 'collapse' }}>
-      <thead><tr style={{ background: '#f1f5f9' }}>{['Employee', 'Lead details'].map((heading) => <th key={heading} style={cell}>{heading}</th>)}</tr></thead>
-      <tbody>{employeeGroups.map((employee) => <tr key={employee.employeeCode}>
-        <td style={{ ...cell, width: 190, fontWeight: 700 }}>
-          {employee.employeeName}<div style={{ color: '#64748b', fontSize: 11 }}>{employee.employeeCode}</div>
-          <div style={{ marginTop: 6, color: '#475569', fontSize: 11, fontWeight: 400 }}>
-            {employee.leads.reduce((count, lead) => count + (lead.leadCount || 1), 0)} total leads
+    <div ref={ref} style={{ width: 1600, background: '#fff', fontFamily: 'Arial, sans-serif', color: '#1b2437', padding: 18 }}>
+      <header style={{ background: '#9f1239', color: '#fff', padding: '16px 20px' }}>
+        <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: 1 }}>GROWTHORA · EMPLOYEE LEADS</div>
+        <div style={{ marginTop: 4, fontSize: 23, fontWeight: 800 }}>{name ? `${upper(name)} · LEAD REPORT` : 'EMPLOYEE LEADS REPORT'}</div>
+        <div style={{ marginTop: 5, fontSize: 12 }}>PERIOD: {from && to ? `${upper(fmtDate(from))} – ${upper(fmtDate(to))}` : 'ALL SUBMITTED DATES'} · GENERATED {nowStamp()} (IST)</div>
+      </header>
+      <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
+        {[['EMPLOYEES', employees.length], ['TOTAL LEADS', totalLeads]].map(([label, value]) => <div key={String(label)} style={{ flex: 1, border: '1px solid #cfd6e4', borderRadius: 6, padding: '9px 10px', background: '#f8fafc' }}>
+          <div style={{ color: '#64748b', fontSize: 10, fontWeight: 700 }}>{label}</div><div style={{ marginTop: 3, color: '#9f1239', fontSize: 19, fontWeight: 800 }}>{value}</div>
+        </div>)}
+      </div>
+      {employees.map((employee) => {
+        const employeeLeadCount = employee.leads.reduce((count, row) => count + (row.lead.leadCount || 1), 0);
+        return <section key={employee.code || employee.name} style={{ marginTop: 14, pageBreakInside: 'avoid' }}>
+          <div style={{ background: '#f1f5f9', padding: '8px 10px', fontSize: 14, fontWeight: 800 }}>
+            {upper(employee.name)} · {employeeLeadCount} TOTAL LEADS
           </div>
-        </td>
-        <td style={cell}>
-          {employee.leads.map((lead, index) => <div key={`${lead.item.id}-${index}`} style={{ padding: '5px 0', borderBottom: index < employee.leads.length - 1 ? '1px solid #e2e8f0' : undefined }}>
-            <b>{lead.label}{lead.leadCount && lead.leadCount > 1 ? ` × ${lead.leadCount}` : ''}</b>
-            <span style={{ color: '#64748b' }}> · {fmtDate(lead.item.dateKey)} · {submittedAt(lead.item.createdAt)}</span>
-            <div style={{ marginTop: 3 }}>Assigned to: {lead.assignedTo} · Status: {lead.leadStatus} · Remark: {lead.paymentStatus || '—'}</div>
-          </div>)}
-        </td>
-      </tr>)}</tbody>
-    </table>
-    {!items.length && <div style={{ padding: 20, textAlign: 'center', color: '#64748b' }}>No employee lead updates for this period.</div>}
-    <footer style={{ padding: '12px 2px 0', color: '#64748b', fontSize: 11 }}>Generated {nowStamp()} (IST) · Performance index: Cold 33%, Warm 67%, Hot 100%, weighted by lead count.</footer>
-  </div>
+          <table style={{ width: '100%', marginTop: 4, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+            <thead><tr style={{ background: '#f8fafc' }}>
+              {['DATE', 'LEADS SHARED BY', 'PHONE', 'COMPANY', 'EMAIL', 'SCOPE OF WORK', 'PAID-UP CAPITAL', 'REQUIREMENT', 'LEADS SHARED TO', 'REMARKS', 'DOCUMENTS'].map((heading) => <th key={heading} style={cell}>{heading}</th>)}
+            </tr></thead>
+            <tbody>{employee.leads.map(({ item, lead }, index) => <tr key={`${item.id}-${index}`}>
+              <td style={cell}>{upper(fmtDate(item.dateKey))}</td>
+              <td style={cell}>{upper(employee.name)}</td>
+              <td style={cell}>{upper(lead.phone)}</td>
+              <td style={cell}>{upper(lead.companyName)}</td>
+              <td style={cell}>{upper(lead.email)}</td>
+              <td style={cell}>{upper(lead.scopeOfWork)}</td>
+              <td style={cell}>{upper(lead.paidUpCapital)}</td>
+              <td style={cell}>{upper(lead.requirement)}</td>
+              <td style={cell}>{upper(lead.assignedTo)}</td>
+              <td style={cell}>{upper(lead.remarks)}</td>
+              <td style={cell}>{lead.documents.map((document) => upper(document.name)).join(', ') || '—'}</td>
+            </tr>)}</tbody>
+          </table>
+        </section>;
+      })}
+      {!items.length && <div style={{ padding: 20, textAlign: 'center', color: '#64748b' }}>NO EMPLOYEE LEADS FOR THIS PERIOD.</div>}
+    </div>
   );
 });
 

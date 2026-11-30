@@ -7,13 +7,23 @@ import { downloadPng } from '../../utils/exportPng';
 import { fmtDate, inr } from '../../utils/format';
 import GreaterRewardsPng from '../../reports/GreaterRewardsPng';
 
-type Member = { id: string; name: string; designation: string; archived: number };
+type Member = {
+  id: string;
+  name: string;
+  designation: string;
+  weeklyTarget: number;
+  weeklyArchived: number;
+  targetForPeriod: number | null;
+  archived: number;
+  performance: number | null;
+};
 type EditableMember = Pick<Member, 'id' | 'name' | 'designation'>;
 type Team = {
   id: string;
   teamName: string;
   weeklyTarget: number;
   targetForPeriod: number | null;
+  weeklyArchived: number;
   archived: number;
   performance: number | null;
   members: Member[];
@@ -21,6 +31,12 @@ type Team = {
 type DateRange = { from: string; to: string };
 
 const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+const targetForTeamName = (teamName: string) => {
+  const normalized = teamName.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (normalized === 'manager' || normalized === 'managers') return 300000;
+  if (normalized === 'team leader' || normalized === 'team leaders') return 200000;
+  return null;
+};
 const initialRange = (): DateRange => {
   const today = todayKey();
   const date = new Date(`${today}T00:00:00.000Z`);
@@ -35,15 +51,26 @@ function TeamForm({ initial, busy, onClose, onSave }: {
   onSave: (teamName: string, weeklyTarget: number) => Promise<void>;
 }) {
   const [teamName, setTeamName] = useState(initial?.teamName || '');
-  const [weeklyTarget, setWeeklyTarget] = useState(initial ? String(initial.weeklyTarget) : '');
+  const [weeklyTarget, setWeeklyTarget] = useState(() => {
+    const fixedTarget = initial ? targetForTeamName(initial.teamName) : null;
+    return initial ? String(fixedTarget ?? initial.weeklyTarget) : '';
+  });
+  const fixedTarget = targetForTeamName(teamName);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void onSave(teamName.trim(), Number(weeklyTarget));
+    void onSave(teamName.trim(), fixedTarget ?? Number(weeklyTarget));
   };
   return <Modal title={initial ? 'Edit Team' : 'Create a Team'} onClose={onClose}>
     <form className="space-y-4" onSubmit={submit}>
-      <div><label className="label" htmlFor="rewards-team-name">Team name</label><input id="rewards-team-name" autoFocus required maxLength={100} className="input" value={teamName} onChange={(event) => setTeamName(event.target.value)} /></div>
-      <div><label className="label" htmlFor="rewards-weekly-target">Per-week closure requirement (₹)</label><input id="rewards-weekly-target" type="number" min={1} max={1000000000} step={1} required className="input" value={weeklyTarget} onChange={(event) => setWeeklyTarget(event.target.value)} /></div>
+      <div><label className="label" htmlFor="rewards-team-name">Team name</label><input id="rewards-team-name" autoFocus required maxLength={100} className="input" value={teamName} onChange={(event) => {
+        const name = event.target.value;
+        setTeamName(name);
+        const target = targetForTeamName(name);
+        if (target !== null) setWeeklyTarget(String(target));
+      }} /></div>
+      <div><label className="label" htmlFor="rewards-weekly-target">Per-week closure requirement (₹)</label><input id="rewards-weekly-target" type="number" min={1} max={1000000000} step={1} required disabled={fixedTarget !== null} className="input disabled:cursor-not-allowed disabled:bg-slate-100" value={fixedTarget ?? weeklyTarget} onChange={(event) => setWeeklyTarget(event.target.value)} />
+        {fixedTarget !== null && <p className="mt-1 text-xs text-slate-500">The weekly target is fixed for this team type.</p>}
+      </div>
       <div className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button><button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : initial ? 'Save changes' : 'Create team'}</button></div>
     </form>
   </Modal>;
@@ -204,7 +231,7 @@ export default function GreaterRewards() {
       <div><label className="label" htmlFor="rewards-from">From date</label><input id="rewards-from" type="date" max={todayKey()} className="input" value={range.from} onChange={(event) => setRange((current) => ({ ...current, from: event.target.value }))} /></div>
       <div><label className="label" htmlFor="rewards-to">To date</label><input id="rewards-to" type="date" min={range.from || undefined} max={todayKey()} className="input" value={range.to} onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))} /></div>
       {!validRange && <p className="text-sm text-red-600 sm:col-span-2">Select a valid From and To date range.</p>}
-      {validRange && <p className="text-xs text-slate-500 sm:col-span-2">The weekly target is counted once for each Monday–Sunday week touched by the selected range.</p>}
+      {validRange && <p className="text-xs text-slate-500 sm:col-span-2">Total target is calculated as the weekly target × 4 weeks for each leader. Archived amounts follow the selected date range.</p>}
     </section>
     {error && <ErrorBox text={error} onRetry={reload} />}
     {!teams.length ? <section className="card"><Empty text={loading ? 'Loading teams…' : 'No teams created yet. Select Create a Team to get started.'} /></section> : teams.map((team) => (
@@ -219,9 +246,12 @@ export default function GreaterRewards() {
           </div>
         </div>
         {!team.members.length ? <Empty text="No members yet. Add a team member to start recording closures." /> : <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px]"><thead><tr>{['Name', 'Designation', 'Archived in selected dates', 'Actions'].map((heading, index) => <th key={`${heading}-${index}`} className="th">{heading}</th>)}</tr></thead>
+          <table className="w-full min-w-[1180px]"><thead><tr>{['Leader Name', 'Designation', 'Weekly Target', 'Weekly Archived', 'Total Target', 'Total Archived', 'Overall Achievement', 'Actions'].map((heading, index) => <th key={`${heading}-${index}`} className="th">{heading}</th>)}</tr></thead>
             <tbody>{team.members.map((member) => <tr key={member.id}>
-              <td className="td font-semibold">{member.name}</td><td className="td">{member.designation}</td><td className="td font-semibold">{inr(member.archived)}</td>
+              <td className="td font-semibold">{member.name}</td><td className="td">{member.designation}</td>
+              <td className="td">{inr(member.weeklyTarget)}</td><td className="td">{inr(member.weeklyArchived)}</td>
+              <td className="td">{inr(member.targetForPeriod)}</td><td className="td font-semibold">{inr(member.archived)}</td>
+              <td className="td font-bold">{member.performance == null ? '—' : `${member.performance.toFixed(2)}%`}</td>
               <td className="td"><div className="flex flex-wrap gap-2">
                 <button type="button" className="btn btn-ghost !min-h-[36px] !px-3 text-xs" onClick={() => setAddingPayment({ team, member })}><FiDollarSign />Add payment</button>
                 <button type="button" aria-label={`Edit ${member.name}`} className="btn btn-ghost !min-h-[36px] !px-3 text-xs" onClick={() => setMemberEditor({ team, member })}><FiEdit2 />Edit</button>

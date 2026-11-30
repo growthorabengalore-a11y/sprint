@@ -21,6 +21,12 @@ const teamInput = z.object({
   teamName: z.string().trim().min(1).max(100),
   weeklyTarget: z.number().finite().min(0.01).max(1000000000),
 }).strict();
+const targetForTeamName = (teamName) => {
+  const normalized = teamName.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (normalized === 'manager' || normalized === 'managers') return 300000;
+  if (normalized === 'team leader' || normalized === 'team leaders') return 200000;
+  return null;
+};
 const memberInput = z.object({
   name: z.string().trim().min(1).max(100),
   designation: z.string().trim().min(1).max(100),
@@ -36,32 +42,43 @@ async function findTeam(req, id) {
 }
 
 function safeTeam(team, from, to) {
+  const weeklyTarget = targetForTeamName(team.teamName) ?? team.weeklyTarget;
+  const mondayOf = (dateKey) => {
+    const date = new Date(`${dateKey}T00:00:00.000Z`);
+    date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+    return date;
+  };
+  const weekStartKey = to ? mondayOf(to).toISOString().slice(0, 10) : null;
+  const memberTargetForPeriod = from && to ? weeklyTarget * 4 : null;
   const members = team.members.map((member) => {
     const payments = member.payments.filter((payment) => (!from || payment.dateKey >= from) && (!to || payment.dateKey <= to));
     const archived = payments.reduce((total, payment) => total + payment.amount, 0);
+    const weeklyArchived = weekStartKey
+      ? payments.filter((payment) => payment.dateKey >= weekStartKey).reduce((total, payment) => total + payment.amount, 0)
+      : 0;
     return {
       id: String(member._id),
       name: member.name,
       designation: member.designation,
+      weeklyTarget,
+      weeklyArchived,
+      targetForPeriod: memberTargetForPeriod,
       archived,
+      performance: memberTargetForPeriod ? Math.min(archived / memberTargetForPeriod * 100, 100) : null,
       payments: payments.map((payment) => ({ amount: payment.amount, dateKey: payment.dateKey, createdAt: payment.createdAt })),
     };
   });
+  const weeklyArchived = members.reduce((total, member) => total + member.weeklyArchived, 0);
   const archived = members.reduce((total, member) => total + member.archived, 0);
-  const mondayOf = (dateKey) => {
-    const date = new Date(`${dateKey}T00:00:00.000Z`);
-    date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
-    return date.getTime();
-  };
-  const weeksInRange = from && to ? Math.floor((mondayOf(to) - mondayOf(from)) / (7 * 86400000)) + 1 : null;
-  const targetForPeriod = weeksInRange == null ? null : team.weeklyTarget * weeksInRange;
+  const targetForPeriod = memberTargetForPeriod == null ? null : memberTargetForPeriod * members.length;
   return {
     id: String(team._id),
     teamName: team.teamName,
-    weeklyTarget: team.weeklyTarget,
+    weeklyTarget,
     targetForPeriod,
+    weeklyArchived,
     archived,
-    performance: targetForPeriod ? archived / targetForPeriod * 100 : null,
+    performance: targetForPeriod ? Math.min(archived / targetForPeriod * 100, 100) : null,
     members,
     createdAt: team.createdAt,
   };
@@ -79,10 +96,12 @@ r.get('/', wrap(async (req, res) => {
 
 r.post('/', wrap(async (req, res) => {
   const input = teamInput.parse(req.body);
+  const weeklyTarget = targetForTeamName(input.teamName) ?? input.weeklyTarget;
   const team = await GreaterRewardsTeam.create({
     ...teamScope(req),
     branchName: req.user.branchName || null,
     ...input,
+    weeklyTarget,
   });
   audit(req, 'greater_rewards_team_create', String(team._id), { teamName: team.teamName, weeklyTarget: team.weeklyTarget });
   res.status(201).json({ ok: true, team: safeTeam(team, null, null) });
@@ -92,7 +111,7 @@ r.put('/:id', wrap(async (req, res) => {
   const input = teamInput.parse(req.body);
   const team = await findTeam(req, req.params.id);
   team.teamName = input.teamName;
-  team.weeklyTarget = input.weeklyTarget;
+  team.weeklyTarget = targetForTeamName(input.teamName) ?? input.weeklyTarget;
   await team.save();
   audit(req, 'greater_rewards_team_update', String(team._id), { teamName: team.teamName, weeklyTarget: team.weeklyTarget });
   res.json({ ok: true, team: safeTeam(team, null, null) });

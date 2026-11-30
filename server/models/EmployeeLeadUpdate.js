@@ -1,10 +1,26 @@
 import mongoose from 'mongoose';
 
 const leadSchema = new mongoose.Schema({
+  phone: { type: String, trim: true, maxlength: 30 },
+  companyName: { type: String, trim: true, maxlength: 150 },
+  companyNameNormalized: { type: String, trim: true, lowercase: true, maxlength: 150 },
+  email: { type: String, trim: true, lowercase: true, maxlength: 200 },
+  scopeOfWork: { type: String, trim: true, maxlength: 1000 },
+  paidUpCapital: { type: String, trim: true, maxlength: 100 },
+  requirement: { type: String, trim: true, maxlength: 2000 },
   assignedTo: { type: String, required: true, trim: true, maxlength: 100 },
   leadStatus: { type: String, required: true, enum: ['Cold', 'Warm', 'Hot'] },
   paymentStatus: { type: String, required: true, trim: true, maxlength: 500 },
+  remarks: { type: String, trim: true, maxlength: 1000, default: '' },
   leaderRemarks: { type: String, trim: true, maxlength: 500, default: '' },
+  documents: {
+    type: [{
+      path: { type: String, required: true },
+      originalName: { type: String, required: true, maxlength: 200 },
+      mimeType: { type: String, required: true },
+    }],
+    default: [],
+  },
 }, { _id: false });
 
 const schema = new mongoose.Schema({
@@ -20,5 +36,6 @@ const schema = new mongoose.Schema({
 
 schema.index({ employee: 1, dateKey: -1 });
 schema.index({ dateKey: -1, createdAt: -1 });
+schema.index({ 'leads.companyNameNormalized': 1 }, { unique: true, sparse: true });
 
 export const EmployeeLeadUpdate = mongoose.model('EmployeeLeadUpdate', schema);

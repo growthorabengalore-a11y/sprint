@@ -1,13 +1,28 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { FiDownload, FiEdit2, FiPlus, FiRefreshCw, FiTrash2 } from 'react-icons/fi';
+import { FiCheckCircle, FiDownload, FiEdit2, FiPlus, FiRefreshCw, FiTrash2 } from 'react-icons/fi';
 import { useAuth } from '../../auth';
 import { api, errMsg } from '../../api';
-import { Confirm, Empty, ErrorBox, Modal, Skeleton, toast } from '../../components/ui';
+import { Combo, Confirm, Empty, ErrorBox, Modal, Skeleton, toast } from '../../components/ui';
 import { useFetch } from '../../components/useFetch';
 import EmployeeLeadUpdatesPng from '../../reports/EmployeeLeadUpdatesPng';
 import { downloadPng } from '../../utils/exportPng';
 import { fmtDate } from '../../utils/format';
 
+type Document = { id: string; name: string; mimeType: string };
+type LeadDetail = {
+  phone: string;
+  companyName: string;
+  email: string;
+  scopeOfWork: string;
+  paidUpCapital: string;
+  requirement: string;
+  assignedTo: string;
+  remarks: string;
+  leaderRemarks: string;
+  leadStatus: 'Cold' | 'Warm' | 'Hot';
+  paymentStatus: string;
+  documents: Document[];
+};
 type LeadUpdate = {
   id: string;
   employeeName: string;
@@ -18,62 +33,155 @@ type LeadUpdate = {
   createdAt: string;
   editableUntil: string | null;
 };
-type LeadDetail = { assignedTo: string; leadStatus: 'Cold' | 'Warm' | 'Hot'; paymentStatus: string; leadCount?: number };
-const emptyLead = (): LeadDetail => ({ assignedTo: '', leadStatus: 'Warm', paymentStatus: '' });
-const LEAD_SUBMISSION_URL = 'https://forms.gle/WUECs4ApDnEbEYEq8';
-const LEAD_ASSIGNEES = ['Fazil', 'Bhargavi', 'Shoail', 'Shabbeer', 'Kousik', 'Jayshree', 'Self', 'Nanda', 'Other'];
+type LeadInput = {
+  dateKey: string;
+  lead: Omit<LeadDetail, 'leaderRemarks' | 'documents' | 'leadStatus' | 'paymentStatus'>;
+  files: File[];
+  keepDocumentIds: string[];
+};
+type DateAvailability = 'idle' | 'checking' | 'available' | 'taken' | 'error';
 
-function submittedAt(value: string) {
-  return new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
-}
+const ASSIGNEES = ['Fazil', 'Nanda', 'Jayshree', 'Bhargavi', 'Sohail', 'Self', 'Other'];
+const MAX_FILES = 5;
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const ACCEPTED_FILES = '.png,.jpg,.jpeg,.pdf,.doc,.docx';
+const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+const submittedAt = (value: string) => new Date(value).toLocaleString('en-IN', {
+  timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
+});
 
-function LeadForm({ employeeName, initial, busy, onClose, onSubmit }: { employeeName: string; initial?: LeadUpdate; busy: boolean; onClose: () => void; onSubmit: (data: { leads: LeadDetail[] }) => Promise<void> }) {
-  const [leadCount, setLeadCount] = useState(String(initial?.leads.length || 1));
-  const [leads, setLeads] = useState<LeadDetail[]>(() => initial?.leads.map((lead) => ({
-    ...lead,
-    assignedTo: LEAD_ASSIGNEES.includes(lead.assignedTo) ? lead.assignedTo : 'Other',
-  })) || [emptyLead()]);
-  const [otherAssignees, setOtherAssignees] = useState<Record<number, string>>(() => Object.fromEntries(
-    (initial?.leads || []).flatMap((lead, index) => LEAD_ASSIGNEES.includes(lead.assignedTo) ? [] : [[index, lead.assignedTo]]),
-  ));
-  const resizeLeads = (value: string) => {
-    setLeadCount(value);
-    const count = Number(value);
-    if (Number.isInteger(count) && count >= 1 && count <= 100) {
-      setLeads((current) => Array.from({ length: count }, (_, index) => current[index] || emptyLead()));
+function LeadForm({ employeeName, initial, busy, onClose, onSubmit }: {
+  employeeName: string;
+  initial?: LeadUpdate;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (input: LeadInput) => Promise<void>;
+}) {
+  const initialLead = initial?.leads[0];
+  const [dateKey, setDateKey] = useState(initial?.dateKey || todayKey());
+  const [phone, setPhone] = useState(initialLead?.phone || '');
+  const [companyName, setCompanyName] = useState(initialLead?.companyName || '');
+  const [email, setEmail] = useState(initialLead?.email || '');
+  const [scopeOfWork, setScopeOfWork] = useState(initialLead?.scopeOfWork || '');
+  const [paidUpCapital, setPaidUpCapital] = useState(initialLead?.paidUpCapital || '');
+  const [requirement, setRequirement] = useState(initialLead?.requirement || '');
+  const [remarks, setRemarks] = useState(initialLead?.remarks || '');
+  const [files, setFiles] = useState<File[]>([]);
+  const [keepDocumentIds, setKeepDocumentIds] = useState((initialLead?.documents || []).map((document) => document.id));
+  const selectedAssignee = initialLead?.assignedTo || '';
+  const [assignee, setAssignee] = useState(ASSIGNEES.includes(selectedAssignee) ? selectedAssignee : selectedAssignee ? 'Other' : '');
+  const [otherName, setOtherName] = useState(selectedAssignee && !ASSIGNEES.includes(selectedAssignee) ? selectedAssignee : '');
+  const [availability, setAvailability] = useState<DateAvailability>('idle');
+  const [availabilityError, setAvailabilityError] = useState('');
+  const existingDocuments = initialLead?.documents || [];
+
+  useEffect(() => {
+    const company = companyName.trim();
+    if (company.length < 2) {
+      setAvailability('idle');
+      setAvailabilityError('');
+      return;
     }
-  };
-  const changeLead = (index: number, patch: Partial<LeadDetail>) => {
-    setLeads((current) => current.map((lead, itemIndex) => itemIndex === index ? { ...lead, ...patch } : lead));
+    let active = true;
+    setAvailability('checking');
+    const timer = window.setTimeout(() => {
+      api.get('/lead-updates/company-availability', {
+        params: { companyName: company, ...(initial ? { excludeId: initial.id } : {}) },
+      }).then(({ data }) => {
+        if (active) setAvailability(data.available ? 'available' : 'taken');
+      }).catch((error) => {
+        if (!active) return;
+        setAvailability('error');
+        setAvailabilityError(errMsg(error));
+      });
+    }, 350);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [companyName, initial?.id]);
+
+  const onFilesSelected = (selectedFiles: FileList | null) => {
+    if (!selectedFiles) return;
+    const next = [...files, ...Array.from(selectedFiles)];
+    if (keepDocumentIds.length + next.length > MAX_FILES) {
+      toast(`You can attach up to ${MAX_FILES} documents.`, 'err');
+      return;
+    }
+    if (next.some((file) => file.size > MAX_FILE_SIZE)) {
+      toast('Each document must be 10 MB or smaller.', 'err');
+      return;
+    }
+    setFiles(next);
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (leads.some((lead, index) => lead.assignedTo === 'Other' && !otherAssignees[index]?.trim())) {
-      toast('Enter the assignee name for each lead marked Other.', 'err');
+    if (availability !== 'available') {
+      toast(availability === 'taken' ? 'This company already has a submitted lead.' : 'Wait for the company name check to finish.', 'err');
       return;
     }
-    void onSubmit({ leads: leads.map((lead, index) => ({ ...lead, assignedTo: (lead.assignedTo === 'Other' ? otherAssignees[index] : lead.assignedTo).trim(), paymentStatus: lead.paymentStatus.trim() })) });
+    const leadsSharedTo = assignee === 'Other' ? otherName.trim() : assignee;
+    if (!leadsSharedTo) {
+      toast('Select who the lead is shared to, or enter a name for Other.', 'err');
+      return;
+    }
+    void onSubmit({
+      dateKey,
+      lead: {
+        phone: phone.trim(),
+        companyName: companyName.trim(),
+        email: email.trim(),
+        scopeOfWork: scopeOfWork.trim(),
+        paidUpCapital: paidUpCapital.trim(),
+        requirement: requirement.trim(),
+        assignedTo: leadsSharedTo,
+        remarks: remarks.trim(),
+      },
+      files,
+      keepDocumentIds,
+    });
   };
   return (
-    <form className="space-y-3" onSubmit={submit}>
-      <div><label className="label" htmlFor="lead-owner">Employee</label><input id="lead-owner" className="input bg-slate-50" value={employeeName} readOnly /></div>
-      <div><label className="label" htmlFor="lead-count">Lead count</label><input id="lead-count" className="input" type="number" min={1} max={100} required value={leadCount} onChange={(event) => resizeLeads(event.target.value)} /></div>
-      <div className="max-h-[55vh] space-y-3 overflow-y-auto pr-1">
-        {leads.map((lead, index) => <fieldset key={index} className="space-y-3 rounded-xl border border-slate-200 p-3">
-          <legend className="px-1 text-sm font-bold text-crimson-700">Lead {index + 1}</legend>
-          <div>
-            <label className="label" htmlFor={`lead-assigned-${index}`}>Whom did you assign this to?</label>
-            <select id={`lead-assigned-${index}`} className="input" required value={lead.assignedTo} onChange={(event) => changeLead(index, { assignedTo: event.target.value })}>
-              <option value="">Select an assignee</option>
-              {LEAD_ASSIGNEES.map((assignee) => <option key={assignee} value={assignee}>{assignee}</option>)}
-            </select>
-            {lead.assignedTo === 'Other' && <input aria-label="Enter assignee name" className="input mt-2" maxLength={100} required value={otherAssignees[index] || ''} onChange={(event) => setOtherAssignees((current) => ({ ...current, [index]: event.target.value }))} placeholder="Enter name" />}
+    <form className="space-y-4" onSubmit={submit}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div><label className="label" htmlFor="lead-shared-by">Leads Shared By</label><input id="lead-shared-by" className="input bg-slate-50" value={employeeName} readOnly /></div>
+        <div><label className="label" htmlFor="lead-date">Date</label><input id="lead-date" type="date" max={todayKey()} required className="input" value={dateKey} onChange={(event) => setDateKey(event.target.value)} /></div>
+        <div><label className="label" htmlFor="lead-phone">Client phone number</label><input id="lead-phone" type="tel" inputMode="numeric" pattern="[6-9][0-9]{9}" required maxLength={10} className="input" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="10-digit mobile number" /></div>
+        <div>
+          <label className="label" htmlFor="lead-company">Company name</label>
+          <input id="lead-company" required maxLength={150} className="input" value={companyName} onChange={(event) => setCompanyName(event.target.value)} />
+          {availability === 'checking' && <p className="mt-1 text-xs text-slate-500">Checking company name…</p>}
+          {availability === 'available' && <p className="mt-1 text-xs text-emerald-700">Company name is available.</p>}
+          {availability === 'taken' && <p className="mt-1 text-xs text-red-600">This company already has a submitted lead.</p>}
+          {availabilityError && <p className="mt-1 text-xs text-red-600">Unable to verify company name: {availabilityError}</p>}
+        </div>
+        <div><label className="label" htmlFor="lead-email">Client email</label><input id="lead-email" type="email" required maxLength={200} className="input" value={email} onChange={(event) => setEmail(event.target.value)} /></div>
+        <div><label className="label" htmlFor="lead-capital">Paid-up capital</label><input id="lead-capital" required maxLength={100} className="input" value={paidUpCapital} onChange={(event) => setPaidUpCapital(event.target.value)} placeholder="e.g. ₹10,00,000" /></div>
+        <div className="sm:col-span-2"><label className="label" htmlFor="lead-scope">Scope of work</label><textarea id="lead-scope" required maxLength={1000} rows={2} className="input resize-y" value={scopeOfWork} onChange={(event) => setScopeOfWork(event.target.value)} /></div>
+        <div className="sm:col-span-2"><label className="label" htmlFor="lead-requirement">What is the requirement?</label><textarea id="lead-requirement" required maxLength={2000} rows={3} className="input resize-y" value={requirement} onChange={(event) => setRequirement(event.target.value)} /></div>
+        <div>
+          <label className="label">Leads Shared To</label>
+          <Combo options={ASSIGNEES.map((name) => ({ value: name, label: name }))} value={assignee || null} onChange={(value) => setAssignee(value || '')} placeholder="Search or select a name" />
+          {assignee === 'Other' && <input aria-label="Other lead recipient name" required maxLength={100} className="input mt-2" value={otherName} onChange={(event) => setOtherName(event.target.value)} placeholder="Enter recipient name" />}
+        </div>
+        <div><label className="label" htmlFor="lead-remarks">Remarks</label><textarea id="lead-remarks" maxLength={1000} rows={2} className="input resize-y" value={remarks} onChange={(event) => setRemarks(event.target.value)} /></div>
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor="lead-documents">Upload documents (PNG, JPEG, PDF, Word · up to 5 files)</label>
+          <input id="lead-documents" type="file" accept={ACCEPTED_FILES} multiple className="input" onChange={(event) => { onFilesSelected(event.target.files); event.target.value = ''; }} />
+          <div className="mt-2 space-y-1">
+            {existingDocuments.filter((document) => keepDocumentIds.includes(document.id)).map((document) => <div key={document.id} className="flex items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1 text-xs">
+              <span className="truncate">{document.name} · Existing upload</span><button type="button" className="text-red-600" onClick={() => setKeepDocumentIds((current) => current.filter((id) => id !== document.id))}>Remove</button>
+            </div>)}
+            {files.map((file, index) => <div key={`${file.name}-${index}`} className="flex items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1 text-xs">
+              <span className="truncate">{file.name}</span><button type="button" className="text-red-600" onClick={() => setFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))}>Cancel upload</button>
+            </div>)}
           </div>
-          <div><label className="label" htmlFor={`lead-status-${index}`}>Lead status</label><select id={`lead-status-${index}`} className="input" value={lead.leadStatus} onChange={(event) => changeLead(index, { leadStatus: event.target.value as LeadDetail['leadStatus'] })}><option>Cold</option><option>Warm</option><option>Hot</option></select></div>
-          <div><label className="label" htmlFor={`lead-payment-${index}`}>Payment status / next step</label><textarea id={`lead-payment-${index}`} className="input resize-y" rows={2} maxLength={500} required value={lead.paymentStatus} onChange={(event) => changeLead(index, { paymentStatus: event.target.value })} placeholder="e.g. Will pay tomorrow, quote sent" /></div>
-        </fieldset>)}
+        </div>
       </div>
-      <div className="flex justify-end gap-2 border-t border-slate-100 pt-3"><button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button><button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : initial ? 'Save changes' : 'Submit lead update'}</button></div>
+      <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+        <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        <button type="submit" className="btn btn-primary" disabled={busy || availability !== 'available'}>{busy ? 'Submitting…' : initial ? 'Save changes' : 'Submit lead'}</button>
+      </div>
     </form>
   );
 }
@@ -87,22 +195,35 @@ export default function LeadUpdates() {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [thankYou, setThankYou] = useState('');
   const reportRef = useRef<HTMLDivElement>(null);
-  const items = data?.items || [];
-  const sortedItems = useMemo(() => [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [items]);
+  const sortedItems = useMemo(() => [...(data?.items || [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [data]);
+  const reportRange = useMemo(() => {
+    const dates = sortedItems.map((item) => item.dateKey).sort();
+    return { from: dates[0] || '', to: dates[dates.length - 1] || '' };
+  }, [sortedItems]);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 10000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const save = async (input: { leads: LeadDetail[] }, update?: LeadUpdate) => {
+  const save = async (input: LeadInput, update?: LeadUpdate) => {
     setBusy(true);
     try {
-      if (update) await api.put(`/lead-updates/${update.id}`, input);
-      else await api.post('/lead-updates', input);
+      const body = new FormData();
+      body.append('input', JSON.stringify({ dateKey: input.dateKey, leads: [{
+        ...input.lead,
+        leadStatus: 'Warm',
+        paymentStatus: '',
+      }] }));
+      body.append('keepDocumentIds', JSON.stringify(input.keepDocumentIds));
+      input.files.forEach((file) => body.append('documents', file));
+      if (update) await api.put(`/lead-updates/${update.id}`, body);
+      else await api.post('/lead-updates', body);
       setEntering(false);
       setEditing(null);
-      toast(update ? 'Lead update saved.' : 'Lead update submitted.');
+      setThankYou(update ? '' : user.name);
+      toast(update ? 'Lead details updated.' : 'Lead submitted successfully.');
       await reload();
     } catch (requestError) {
       toast(errMsg(requestError), 'err');
@@ -116,7 +237,7 @@ export default function LeadUpdates() {
     try {
       await api.delete(`/lead-updates/${deleting.id}`);
       setDeleting(null);
-      toast('Lead update deleted.');
+      toast('Lead deleted.');
       await reload();
     } catch (requestError) {
       toast(errMsg(requestError), 'err');
@@ -143,38 +264,48 @@ export default function LeadUpdates() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h1 className="text-2xl font-extrabold">Lead Updates</h1><p className="text-sm text-slate-500">Submit and review your daily lead activity.</p></div>
+        <div><h1 className="text-2xl font-extrabold">Lead Updates</h1><p className="text-sm text-slate-500">Record and track the client leads you share.</p></div>
         <div className="flex gap-2">
           <button type="button" className="btn btn-ghost" disabled={loading} onClick={() => void reload()}><FiRefreshCw />Refresh</button>
-          <button type="button" className="btn btn-primary" onClick={() => setEntering(true)}><FiPlus />Enter Lead</button>
+          <button type="button" className="btn btn-primary" onClick={() => { setThankYou(''); setEntering(true); }}><FiPlus />Enter Leads</button>
         </div>
       </div>
+      {thankYou && <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+        <div className="flex items-center gap-3"><FiCheckCircle className="text-emerald-700" size={24} /><div><h2 className="font-bold text-emerald-900">Thank you, {thankYou} 😊</h2><p className="text-sm text-emerald-800">Very great work, {thankYou}! Your lead has been submitted.</p></div></div>
+        <button type="button" className="btn btn-primary" onClick={() => setEntering(true)}><FiPlus />Submit my other lead</button>
+      </section>}
       <section className="card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-          <div><h2 className="font-bold">My submitted leads</h2><p className="text-xs text-slate-500">{sortedItems.length} updates</p></div>
+          <div><h2 className="font-bold">My submitted leads</h2><p className="text-xs text-slate-500">{sortedItems.length} submitted leads</p></div>
           <button type="button" className="btn btn-ghost !min-h-[36px] !px-3 text-xs" disabled={!sortedItems.length || exporting} onClick={() => void exportPng()}><FiDownload />{exporting ? 'Preparing…' : 'Download PNG report'}</button>
         </div>
-        {!sortedItems.length ? <Empty text="No lead updates submitted yet." /> : <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px]"><thead><tr>{['Date', 'Submitted at', 'Lead count', 'Individual lead details', 'Actions'].map((heading) => <th key={heading} className="th">{heading}</th>)}</tr></thead>
-            <tbody>{sortedItems.map((item) => <tr key={item.id}>
-              <td className="td">{fmtDate(item.dateKey)}</td><td className="td">{submittedAt(item.createdAt)}</td><td className="td font-semibold">{item.leadCount}</td>
-              <td className="td whitespace-normal">{item.leads.map((lead, index) => <div key={index} className="mb-2 last:mb-0"><span className="font-semibold">Lead {index + 1}:</span> assigned to {lead.assignedTo} · {lead.leadStatus} · {lead.paymentStatus}</div>)}</td>
-              <td className="td"><div className="flex gap-2">
-                <button type="button" className="btn btn-ghost !min-h-[34px] !px-2.5 text-xs" disabled={!canEdit(item) || busy} title={canEdit(item) ? 'Available for one hour after submission' : 'Editing is available for one hour after submission'} onClick={() => setEditing(item)}><FiEdit2 />Edit</button>
-                <button type="button" className="btn btn-ghost !min-h-[34px] !px-2.5 text-xs text-red-600" disabled={!canEdit(item) || busy} title={canEdit(item) ? 'Available for one hour after submission' : 'Deleting is available for one hour after submission'} onClick={() => setDeleting(item)}><FiTrash2 />Delete</button>
-              </div>{canEdit(item) && <p className="mt-1 text-[10px] text-slate-500">Available for one hour after submission</p>}</td>
-            </tr>)}</tbody>
-          </table>
+        {!sortedItems.length ? <Empty text="No leads submitted yet. Select Enter Leads to add one." /> : <div className="space-y-3 p-3">
+          {sortedItems.map((item) => {
+            const lead = item.leads[0];
+            return <article key={item.id} className="rounded-xl border border-slate-200 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div><h3 className="font-bold">{lead.companyName || 'Lead'} <span className="text-xs font-normal text-slate-500">· {fmtDate(item.dateKey)}</span></h3><p className="text-xs text-slate-500">Submitted {submittedAt(item.createdAt)}</p></div>
+                <div className="flex gap-2">
+                  <button type="button" className="btn btn-ghost !min-h-[34px] !px-2.5 text-xs" disabled={!canEdit(item) || busy} title={canEdit(item) ? 'Editable for one hour after submission' : 'The one-hour edit period has ended'} onClick={() => setEditing(item)}><FiEdit2 />Edit</button>
+                  <button type="button" className="btn btn-ghost !min-h-[34px] !px-2.5 text-xs text-red-600" disabled={!canEdit(item) || busy} title={canEdit(item) ? 'Available for one hour after submission' : 'The one-hour edit period has ended'} onClick={() => setDeleting(item)}><FiTrash2 />Delete</button>
+                </div>
+              </div>
+              <dl className="mt-3 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                {[
+                  ['Client phone', lead.phone], ['Client email', lead.email], ['Paid-up capital', lead.paidUpCapital],
+                  ['Scope of work', lead.scopeOfWork], ['Requirement', lead.requirement], ['Leads shared to', lead.assignedTo], ['Remarks', lead.remarks],
+                ].map(([label, value]) => <div key={label}><dt className="text-xs font-semibold text-slate-500">{label}</dt><dd className="whitespace-pre-wrap break-words">{value || '—'}</dd></div>)}
+              </dl>
+              {!!lead.documents.length && <div className="mt-3 flex flex-wrap gap-2">{lead.documents.map((document) => <span key={document.id} className="rounded bg-slate-100 px-2 py-1 text-xs">{document.name}</span>)}</div>}
+              {canEdit(item) && <p className="mt-2 text-xs text-amber-700">You can edit or remove this lead within one hour of submission.</p>}
+            </article>;
+          })}
         </div>}
       </section>
-      {sortedItems.length > 0 && <section className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-        <p className="text-sm font-semibold text-amber-900">Received any leads? Submitting them through this form is mandatory.</p>
-        <a className="btn btn-primary mt-3" href={LEAD_SUBMISSION_URL} target="_blank" rel="noopener noreferrer">Submit your leads here</a>
-      </section>}
-      <div className="fixed -left-[12000px] top-0 pointer-events-none" aria-hidden="true"><EmployeeLeadUpdatesPng ref={reportRef} name={user.name} from={sortedItems[sortedItems.length - 1]?.dateKey || ''} to={sortedItems[0]?.dateKey || ''} items={sortedItems} /></div>
-      {entering && <Modal title="Enter lead update" onClose={() => setEntering(false)}><LeadForm employeeName={user.name} busy={busy} onClose={() => setEntering(false)} onSubmit={(input) => save(input)} /></Modal>}
-      {editing && <Modal title={`Edit lead update · ${fmtDate(editing.dateKey)}`} onClose={() => setEditing(null)}><LeadForm key={editing.id} employeeName={user.name} initial={editing} busy={busy} onClose={() => setEditing(null)} onSubmit={(input) => save(input, editing)} /></Modal>}
-      {deleting && <Confirm title="Delete lead update?" text={`Delete this lead update from ${fmtDate(deleting.dateKey)}? This cannot be undone.`} busy={busy} onNo={() => setDeleting(null)} onYes={() => void deleteUpdate()} />}
+      <div className="pointer-events-none fixed -left-[12000px] top-0" aria-hidden="true"><EmployeeLeadUpdatesPng ref={reportRef} name={user.name} from={reportRange.from} to={reportRange.to} items={sortedItems} /></div>
+      {entering && <Modal title="Enter lead" wide onClose={() => setEntering(false)}><LeadForm employeeName={user.name} busy={busy} onClose={() => setEntering(false)} onSubmit={(input) => save(input)} /></Modal>}
+      {editing && <Modal title={`Edit lead · ${fmtDate(editing.dateKey)}`} wide onClose={() => setEditing(null)}><LeadForm key={editing.id} employeeName={user.name} initial={editing} busy={busy} onClose={() => setEditing(null)} onSubmit={(input) => save(input, editing)} /></Modal>}
+      {deleting && <Confirm title="Delete lead?" text={`Delete the lead for ${deleting.leads[0]?.companyName || 'this company'}? This cannot be undone.`} busy={busy} onNo={() => setDeleting(null)} onYes={() => void deleteUpdate()} />}
     </div>
   );
 }

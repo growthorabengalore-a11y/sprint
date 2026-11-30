@@ -1,29 +1,69 @@
 import { Router } from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import mongoose from 'mongoose';
+import multer from 'multer';
+import path from 'node:path';
 import { z } from 'zod';
 import { EmployeeLeadUpdate } from '../models/EmployeeLeadUpdate.js';
 import { User } from '../models/User.js';
 import { audit } from '../models/AuditLog.js';
 import { blockIfMustChange, HttpError, requireAuth, requireRole, requireAdminPage, employeeScope, wrap } from '../middleware/auth.js';
+import { uploadRoot } from '../services/faceFiles.js';
 import { getSettings } from '../services/settings.js';
 import { businessDateKey, isValidDateKey } from '../utils/time.js';
 
 const r = Router();
 const editWindowMs = 60 * 60 * 1000;
-export const isEmployeeLeadUpdateEditable = (update, now, today) => {
+export const isEmployeeLeadUpdateEditable = (update, now) => {
   const age = now.getTime() - new Date(update.createdAt).getTime();
-  return update.dateKey === today && age >= 0 && age < editWindowMs;
+  return age >= 0 && age < editWindowMs;
 };
+const allowedTypes = new Map([
+  ['application/pdf', '.pdf'],
+  ['image/png', '.png'],
+  ['image/jpeg', '.jpg'],
+  ['application/msword', '.doc'],
+  ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx'],
+]);
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 5 },
+  fileFilter: (_req, file, callback) => callback(
+    allowedTypes.has(file.mimetype) ? null : new HttpError(400, 'Only PNG, JPEG, PDF, DOC, or DOCX files are allowed'),
+    allowedTypes.has(file.mimetype),
+  ),
+});
+const uploadDocuments = upload.array('documents', 5);
+const normalizedCompanyName = (value) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+const validDate = (value) => isValidDateKey(value)
+  && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
+const employeeLeadSchema = z.object({
+  phone: z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit mobile number'),
+  companyName: z.string().trim().min(1).max(150),
+  email: z.string().trim().email().max(200),
+  scopeOfWork: z.string().trim().min(1).max(1000),
+  paidUpCapital: z.string().trim().min(1).max(100),
+  requirement: z.string().trim().min(1).max(2000),
+  assignedTo: z.string().trim().min(1).max(100),
+  leadStatus: z.enum(['Cold', 'Warm', 'Hot']).default('Warm'),
+  paymentStatus: z.string().trim().max(500).default(''),
+  remarks: z.string().trim().max(1000).default(''),
+}).strict();
 const leadSchema = z.object({
   assignedTo: z.string().trim().min(1).max(100),
   leadStatus: z.enum(['Cold', 'Warm', 'Hot']),
   paymentStatus: z.string().trim().min(1).max(500),
 }).strict();
 const leadInput = z.object({
-  leads: z.array(leadSchema).min(1).max(100),
+  dateKey: z.string().refine(validDate, 'Enter a valid lead date'),
+  leads: z.array(employeeLeadSchema).length(1),
 }).strict();
-const adminLeadInput = z.object({
-  leads: z.array(leadSchema.extend({
+const adminLegacyLeadInput = z.object({
+  leads: z.array(z.object({
+    assignedTo: z.string().trim().min(1).max(100),
+    leadStatus: z.enum(['Cold', 'Warm', 'Hot']),
+    paymentStatus: z.string().trim().min(1).max(500),
     leaderRemarks: z.string().trim().max(500).optional(),
   }).strict()).min(1).max(100),
 }).strict();
@@ -54,57 +94,215 @@ function safeUpdate(update, employee, editableUntil = null) {
       assignedTo: lead.assignedTo,
       leadStatus: lead.leadStatus,
       paymentStatus: lead.paymentStatus,
+      phone: lead.phone || '',
+      companyName: lead.companyName || '',
+      email: lead.email || '',
+      scopeOfWork: lead.scopeOfWork || '',
+      paidUpCapital: lead.paidUpCapital || '',
+      requirement: lead.requirement || '',
+      remarks: lead.remarks || '',
       leaderRemarks: lead.leaderRemarks || '',
       leadCount: lead.legacyCount || 1,
+      documents: (lead.documents || []).map((document) => ({
+        id: String(document._id),
+        name: document.originalName,
+        mimeType: document.mimeType,
+      })),
     })),
     createdAt: update.createdAt,
     updatedAt: update.updatedAt,
   };
 }
 
+function parseLeadInput(body) {
+  let input;
+  try {
+    input = JSON.parse(String(body.input || ''));
+  } catch {
+    throw new HttpError(400, 'Lead details are missing or invalid');
+  }
+  return leadInput.parse(input);
+}
+
+function parseKeepDocumentIds(value) {
+  if (value == null || value === '') return [];
+  let ids;
+  try {
+    ids = JSON.parse(String(value));
+  } catch {
+    throw new HttpError(400, 'Retained document list is invalid');
+  }
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) {
+    throw new HttpError(400, 'Retained document list is invalid');
+  }
+  return ids;
+}
+
+function detectDocument(file) {
+  const buffer = file.buffer;
+  const name = path.basename(file.originalname).toLowerCase();
+  if (buffer.subarray(0, 5).toString() === '%PDF-' && file.mimetype === 'application/pdf' && name.endsWith('.pdf')) return '.pdf';
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    && file.mimetype === 'image/png' && name.endsWith('.png')) return '.png';
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
+    && file.mimetype === 'image/jpeg' && /\.(jpe?g)$/.test(name)) return '.jpg';
+  if (buffer.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))
+    && file.mimetype === 'application/msword' && name.endsWith('.doc')) return '.doc';
+  if (buffer.subarray(0, 2).toString() === 'PK' && file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    && name.endsWith('.docx')) return '.docx';
+  throw new HttpError(400, 'Each uploaded file must be a valid PNG, JPEG, PDF, DOC, or DOCX document');
+}
+
+async function saveDocuments(files) {
+  const directory = path.join(uploadRoot(), 'lead-updates');
+  await fs.mkdir(directory, { recursive: true });
+  const saved = [];
+  try {
+    for (const file of files) {
+      const extension = detectDocument(file);
+      const filename = `${crypto.randomUUID()}${extension}`;
+      await fs.writeFile(path.join(directory, filename), file.buffer, { flag: 'wx' });
+      saved.push({
+        path: `lead-updates/${filename}`,
+        originalName: path.basename(file.originalname).replace(/[\\/]/g, '').slice(0, 200),
+        mimeType: file.mimetype,
+      });
+    }
+    return saved;
+  } catch (error) {
+    await removeDocuments(saved);
+    throw error;
+  }
+}
+
+async function removeDocuments(documents) {
+  for (const document of documents) {
+    const target = path.resolve(uploadRoot(), document.path);
+    if (!target.startsWith(`${uploadRoot()}${path.sep}`)) throw new HttpError(400, 'Invalid document path');
+    try {
+      await fs.unlink(target);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+}
+
+async function assertCompanyAvailable(companyName, excludeId) {
+  const normalized = normalizedCompanyName(companyName);
+  const filter = {
+    $or: [
+      { 'leads.companyNameNormalized': normalized },
+      { 'leads.companyName': { $regex: `^${normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } },
+    ],
+  };
+  if (excludeId) filter._id = { $ne: excludeId };
+  if (await EmployeeLeadUpdate.exists(filter)) throw new HttpError(409, 'This company already has a submitted lead');
+}
+
+async function sendLeadDocument(req, res, employeeOnly) {
+  if (!mongoose.isValidObjectId(req.params.id) || !mongoose.isValidObjectId(req.params.fileId)) {
+    throw new HttpError(404, 'Document not found');
+  }
+  let filter = { _id: req.params.id, 'leads.documents._id': req.params.fileId };
+  if (employeeOnly) filter.employee = req.user._id;
+  else {
+    const employees = await User.find(employeeScope(req)).distinct('_id');
+    filter.employee = { $in: employees };
+  }
+  const update = await EmployeeLeadUpdate.findOne(filter).lean();
+  const document = update?.leads?.flatMap((lead) => lead.documents || [])
+    .find((item) => String(item._id) === req.params.fileId);
+  if (!document) throw new HttpError(404, 'Document not found');
+  const root = uploadRoot();
+  const target = path.resolve(root, document.path);
+  if (!target.startsWith(`${root}${path.sep}`)) throw new HttpError(400, 'Invalid document path');
+  res.set('Content-Type', document.mimeType);
+  res.set('Content-Disposition', `inline; filename="${encodeURIComponent(document.originalName)}"`);
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.sendFile(target);
+}
+
 r.use(requireAuth, blockIfMustChange);
+
+r.get('/company-availability', requireRole('employee'), wrap(async (req, res) => {
+  const companyName = z.string().trim().min(1).max(150).parse(req.query.companyName);
+  const normalized = normalizedCompanyName(companyName);
+  const excludeId = req.query.excludeId && mongoose.isValidObjectId(req.query.excludeId) ? req.query.excludeId : null;
+  const exists = await EmployeeLeadUpdate.exists({ $or: [
+    { 'leads.companyNameNormalized': normalized },
+    { 'leads.companyName': { $regex: `^${normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } },
+  ], ...(excludeId ? { _id: { $ne: excludeId } } : {}) });
+  res.json({ ok: true, available: !exists });
+}));
 
 r.get('/my', requireRole('employee'), wrap(async (req, res) => {
   const updates = await EmployeeLeadUpdate.find({ employee: req.user._id }).sort({ createdAt: -1 }).limit(1000).lean();
   const now = new Date();
-  const settings = await getSettings();
-  const today = businessDateKey(now, settings);
   res.json({ ok: true, items: updates.map((update) => {
-    const editableUntil = isEmployeeLeadUpdateEditable(update, now, today)
+    const editableUntil = isEmployeeLeadUpdateEditable(update, now)
       ? new Date(new Date(update.createdAt).getTime() + editWindowMs).toISOString()
       : null;
     return safeUpdate(update, req.user, editableUntil);
   }) });
 }));
 
-r.post('/', requireRole('employee'), wrap(async (req, res) => {
-  const input = leadInput.parse(req.body);
+r.post('/', requireRole('employee'), uploadDocuments, wrap(async (req, res) => {
+  const input = parseLeadInput(req.body);
+  const lead = input.leads[0];
+  await assertCompanyAvailable(lead.companyName);
   const settings = await getSettings();
-  const dateKey = businessDateKey(new Date(), settings);
-  const update = await EmployeeLeadUpdate.create({
-    employee: req.user._id,
-    dateKey,
-    leadCount: input.leads.length,
-    leads: input.leads,
-  });
-  audit(req, 'employee_lead_update_create', String(update._id), { dateKey, leadCount: update.leadCount });
+  const documents = await saveDocuments(req.files || []);
+  let update;
+  try {
+    update = await EmployeeLeadUpdate.create({
+      employee: req.user._id,
+      dateKey: input.dateKey || businessDateKey(new Date(), settings),
+      leadCount: 1,
+      leads: [{
+        ...lead,
+        companyNameNormalized: normalizedCompanyName(lead.companyName),
+        documents,
+      }],
+    });
+  } catch (error) {
+    await removeDocuments(documents);
+    throw error;
+  }
+  audit(req, 'employee_lead_update_create', String(update._id), { dateKey: update.dateKey, leadCount: update.leadCount });
   res.status(201).json({ ok: true, item: safeUpdate(update, req.user) });
 }));
 
-r.put('/:id', requireRole('employee'), wrap(async (req, res) => {
+r.put('/:id', requireRole('employee'), uploadDocuments, wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'Lead update not found');
-  const input = leadInput.parse(req.body);
+  const input = parseLeadInput(req.body);
+  const lead = input.leads[0];
   const update = await findEditableUpdate(req.params.id, req.user._id);
-  update.leadCount = input.leads.length;
-  update.leads = input.leads.map((lead, index) => ({
+  await assertCompanyAvailable(lead.companyName, update._id);
+  const keepDocumentIds = parseKeepDocumentIds(req.body.keepDocumentIds);
+  const currentLead = update.leads?.[0];
+  const retainedDocuments = (currentLead?.documents || []).filter((document) => keepDocumentIds.includes(String(document._id)));
+  if (retainedDocuments.length + (req.files || []).length > 5) throw new HttpError(400, 'You can attach up to five documents');
+  const newDocuments = await saveDocuments(req.files || []);
+  const removedDocuments = (currentLead?.documents || []).filter((document) => !keepDocumentIds.includes(String(document._id)));
+  update.dateKey = input.dateKey;
+  update.leadCount = 1;
+  update.leads = [{
     ...lead,
-    leaderRemarks: update.leads?.[index]?.leaderRemarks ?? (index === 0 ? update.leaderRemarks : ''),
-  }));
+    companyNameNormalized: normalizedCompanyName(lead.companyName),
+    leaderRemarks: currentLead?.leaderRemarks || '',
+    documents: [...retainedDocuments, ...newDocuments],
+  }];
   update.leaderRemarks = undefined;
   update.assignedTo = undefined;
   update.leadStatus = undefined;
   update.paymentStatus = undefined;
-  await update.save();
+  try {
+    await update.save();
+  } catch (error) {
+    await removeDocuments(newDocuments);
+    throw error;
+  }
+  await removeDocuments(removedDocuments);
   audit(req, 'employee_lead_update_edit', String(update._id), { dateKey: update.dateKey, leadCount: update.leadCount });
   res.json({ ok: true, item: safeUpdate(update, req.user) });
 }));
@@ -112,9 +310,18 @@ r.put('/:id', requireRole('employee'), wrap(async (req, res) => {
 r.delete('/:id', requireRole('employee'), wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'Lead update not found');
   const update = await findEditableUpdate(req.params.id, req.user._id);
+  await removeDocuments(update.leads?.flatMap((lead) => lead.documents || []) || []);
   await update.deleteOne();
   audit(req, 'employee_lead_update_delete', String(update._id), { dateKey: update.dateKey, leadCount: update.leadCount });
   res.json({ ok: true });
+}));
+
+r.get('/:id/files/:fileId', requireRole('employee'), wrap(async (req, res) => {
+  await sendLeadDocument(req, res, true);
+}));
+
+r.get('/admin/:id/files/:fileId', requireAdminPage('leads'), wrap(async (req, res) => {
+  await sendLeadDocument(req, res, false);
 }));
 
 r.get('/admin', requireAdminPage('leads'), wrap(async (req, res) => {
@@ -142,21 +349,21 @@ async function findEditableUpdate(id, employeeId) {
   const update = await EmployeeLeadUpdate.findOne({ _id: id, employee: employeeId });
   if (!update) throw new HttpError(404, 'Lead update not found');
   const now = new Date();
-  const settings = await getSettings();
-  if (!isEmployeeLeadUpdateEditable(update, now, businessDateKey(now, settings))) {
-    throw new HttpError(403, 'Lead updates can only be edited or deleted within one hour of submission on the same business day.');
+  if (!isEmployeeLeadUpdateEditable(update, now)) {
+    throw new HttpError(403, 'Lead updates can only be edited or deleted within one hour of submission.');
   }
   return update;
 }
 
 r.put('/admin/:id', requireAdminPage('leads'), wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'Lead update not found');
-  const input = adminLeadInput.parse(req.body);
+  const input = adminLegacyLeadInput.parse(req.body);
   const scopedEmployees = await User.find(employeeScope(req)).distinct('_id');
   const update = await EmployeeLeadUpdate.findOne({ _id: req.params.id, employee: { $in: scopedEmployees } });
   if (!update) throw new HttpError(404, 'Lead update not found');
   update.leadCount = input.leads.length;
   update.leads = input.leads.map((lead, index) => ({
+    ...(update.leads?.[index]?.toObject?.() || update.leads?.[index] || {}),
     ...lead,
     leaderRemarks: lead.leaderRemarks ?? update.leads?.[index]?.leaderRemarks ?? (index === 0 ? update.leaderRemarks : ''),
   }));
