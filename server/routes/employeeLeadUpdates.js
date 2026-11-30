@@ -6,12 +6,13 @@ import multer from 'multer';
 import path from 'node:path';
 import { z } from 'zod';
 import { EmployeeLeadUpdate } from '../models/EmployeeLeadUpdate.js';
+import { Attendance } from '../models/Attendance.js';
 import { User } from '../models/User.js';
 import { audit } from '../models/AuditLog.js';
 import { blockIfMustChange, HttpError, requireAuth, requireRole, requireAdminPage, employeeScope, wrap } from '../middleware/auth.js';
 import { uploadRoot } from '../services/faceFiles.js';
 import { getSettings } from '../services/settings.js';
-import { businessDateKey, isValidDateKey } from '../utils/time.js';
+import { businessDateKey, isValidDateKey, rangeKeys } from '../utils/time.js';
 
 const r = Router();
 const editWindowMs = 60 * 60 * 1000;
@@ -350,6 +351,59 @@ r.get('/:id/files/:fileId', (req, res, next) => {
 
 r.get('/admin/:id/files/:fileId', requireAdminPage('leads'), wrap(async (req, res) => {
   await sendLeadDocument(req, res, false);
+}));
+
+r.get('/admin/missing', requireAdminPage('leads'), wrap(async (req, res) => {
+  const { from, to } = z.object({
+    from: z.string().refine(isValidDateKey, 'Enter a valid start date'),
+    to: z.string().refine(isValidDateKey, 'Enter a valid end date'),
+  }).parse(req.query);
+  if (from > to || rangeKeys(from, to).length > 400) throw new HttpError(400, 'Invalid date range');
+
+  const employees = await User.find({
+    ...employeeScope(req),
+    archived: false,
+    employeeId: { $nin: ['GROWTHORA282', 'GROWTHORA292'] },
+    name: { $nin: [/^RADHA$/i, /^SHRUTHI SHIVAPUJI$/i] },
+    $or: [
+      { jobRole: /^BDE$/i },
+      { jobRole: /^BDM$/i },
+      { jobRole: null },
+      { jobRole: '' },
+    ],
+  })
+    .select('_id name employeeId')
+    .sort({ name: 1 })
+    .lean();
+  const employeeById = new Map(employees.map((employee) => [String(employee._id), employee]));
+  const employeeIds = employees.map((employee) => employee._id);
+  const [attendance, submissions] = await Promise.all([
+    Attendance.find({
+      employee: { $in: employeeIds },
+      dateKey: { $gte: from, $lte: to },
+      checkIn: { $exists: true, $ne: null },
+    }).select('employee dateKey').lean(),
+    EmployeeLeadUpdate.find({
+      employee: { $in: employeeIds },
+      dateKey: { $gte: from, $lte: to },
+    }).select('employee dateKey').lean(),
+  ]);
+  const submitted = new Set(submissions.map((update) => `${update.dateKey}|${update.employee}`));
+  const missingByDate = new Map();
+  for (const record of attendance) {
+    const employee = employeeById.get(String(record.employee));
+    if (!employee || submitted.has(`${record.dateKey}|${record.employee}`)) continue;
+    const day = missingByDate.get(record.dateKey) || [];
+    day.push({ id: String(employee._id), name: employee.name, employeeId: employee.employeeId });
+    missingByDate.set(record.dateKey, day);
+  }
+  const days = [...missingByDate.entries()]
+    .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+    .map(([dateKey, dayEmployees]) => ({
+      dateKey,
+      employees: dayEmployees.sort((a, b) => a.name.localeCompare(b.name)),
+    }));
+  res.json({ ok: true, from, to, days });
 }));
 
 r.get('/admin', requireAdminPage('leads'), wrap(async (req, res) => {

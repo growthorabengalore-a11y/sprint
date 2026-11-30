@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
 import { FiDownload, FiEye, FiFileText, FiRefreshCw, FiSearch } from 'react-icons/fi';
 import * as XLSX from 'xlsx';
 import { api, errMsg } from '../../api';
@@ -25,6 +25,11 @@ type LeadUpdate = EmployeeLeadUpdatesReportRow & { editableUntil?: string | null
 type LeadRow = { update: LeadUpdate; lead: Lead; index: number };
 type DateRange = { from: string; to: string };
 type ReportGroup = { employeeName: string; employeeCode: string; rows: LeadRow[]; totalLeads: number };
+type MissingLeadsReport = {
+  from: string;
+  to: string;
+  days: { dateKey: string; employees: { id: string; name: string; employeeId: string }[] }[];
+};
 
 const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 const upper = (value: string | number | undefined) => String(value ?? '—').toLocaleUpperCase();
@@ -162,10 +167,24 @@ export default function EmployeeLeadUpdates() {
   const [range, setRange] = useState<DateRange>({ from: today, to: today });
   const [search, setSearch] = useState('');
   const [selectedLead, setSelectedLead] = useState<LeadRow | null>(null);
-  const [exporting, setExporting] = useState<'png' | 'pdf' | 'excel' | null>(null);
+  const [exporting, setExporting] = useState<'png' | 'pdf' | 'excel' | 'missed-png' | null>(null);
   const reportRef = useRef<HTMLDivElement>(null);
+  const missedReportRef = useRef<HTMLDivElement>(null);
   const validRange = !!range.from && !!range.to && range.from <= range.to;
   const { data, loading, error, reload } = useFetch<{ items: LeadUpdate[] }>(validRange ? '/lead-updates/admin' : null, range);
+  const missingReport = useFetch<MissingLeadsReport>(validRange ? '/lead-updates/admin/missing' : null, range);
+  const missingReportMatchesRange = missingReport.data?.from === range.from && missingReport.data?.to === range.to;
+  const exportMissedLeadsPng = async () => {
+    if (!missedReportRef.current || !missingReportMatchesRange) return;
+    setExporting('missed-png');
+    try {
+      await downloadPng(missedReportRef.current, `Missed-Lead-Submissions-${range.from}-to-${range.to}.png`);
+    } catch (exportError) {
+      toast(errMsg(exportError), 'err');
+    } finally {
+      setExporting(null);
+    }
+  };
   const items = validRange && !loading && !error ? data?.items || [] : [];
   const allRows = useMemo(() => items.flatMap((update) => update.leads.map((lead, index) => ({ update, lead, index }))), [items]);
   const groups = useMemo(() => {
@@ -256,7 +275,7 @@ export default function EmployeeLeadUpdates() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h2 className="text-xl font-bold">EMPLOYEE LEADS</h2><p className="text-sm text-slate-500">Review submitted lead details and download date-range reports.</p></div>
-        <button type="button" className="btn btn-ghost" disabled={loading} onClick={() => void reload()}><FiRefreshCw />Refresh</button>
+        <button type="button" className="btn btn-ghost" disabled={loading || missingReport.loading} onClick={() => { void reload(); void missingReport.reload(); }}><FiRefreshCw />Refresh</button>
       </div>
       {error && <ErrorBox text={error} onRetry={reload} />}
       <section className="card grid gap-3 p-4 sm:grid-cols-4">
@@ -270,6 +289,33 @@ export default function EmployeeLeadUpdates() {
         </div>
         {range.from && range.to && range.from > range.to && <p className="text-sm text-red-600 sm:col-span-4">From date must be on or before To date.</p>}
         <p className="text-xs text-slate-500 sm:col-span-4">REPORT RANGE: {fmtDate(range.from)} – {fmtDate(range.to)} · {allRows.length} LEADS FROM {groups.length} EMPLOYEES</p>
+      </section>
+      <section className="card p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="font-bold">CHECKED IN BUT DID NOT SUBMIT A LEAD</h3>
+            <p className="mt-1 text-xs text-slate-500">Only checked-in BDE and BDM employees are listed. Employees marked absent and other job roles are excluded.</p>
+          </div>
+          <button type="button" className="btn btn-ghost" disabled={!missingReportMatchesRange || missingReport.loading || !!missingReport.error || exporting !== null} onClick={() => void exportMissedLeadsPng()}>
+            <FiDownload />{exporting === 'missed-png' ? 'Preparing…' : 'Download Missed Leads PNG'}
+          </button>
+        </div>
+        {missingReport.error && <div className="mt-3"><ErrorBox text={missingReport.error} onRetry={missingReport.reload} /></div>}
+        {missingReport.loading && !missingReport.data && <p className="mt-3 text-sm text-slate-500">Loading check-in and lead submission records…</p>}
+        {missingReportMatchesRange && !missingReport.error && !missingReport.data.days.length && <p className="mt-3 text-sm text-slate-500">No checked-in employees are missing lead submissions for this date range.</p>}
+        {missingReportMatchesRange && !!missingReport.data.days.length && <div className="mt-3 space-y-3">
+          {missingReport.data.days.map((day) => <div key={day.dateKey} className="rounded-lg border border-slate-200 p-3">
+            <h4 className="text-sm font-bold">{upper(fmtDate(day.dateKey))} · {day.employees.length} EMPLOYEE{day.employees.length === 1 ? '' : 'S'}</h4>
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {day.employees.map((employee) => <li key={employee.id} className="rounded-full bg-amber-50 px-3 py-1 text-sm font-semibold text-amber-900">
+                {upper(employee.name)}
+              </li>)}
+            </ul>
+          </div>)}
+        </div>}
+        {missingReportMatchesRange && <div className="pointer-events-none fixed -left-[12000px] top-0" aria-hidden="true">
+          <MissedLeadsSubmissionPng ref={missedReportRef} from={range.from} to={range.to} days={missingReport.data.days} />
+        </div>}
       </section>
       <section className="card overflow-hidden">
         <div className="border-b border-slate-100 px-4 py-3">
@@ -298,3 +344,26 @@ export default function EmployeeLeadUpdates() {
     </div>
   );
 }
+
+const MissedLeadsSubmissionPng = forwardRef<HTMLDivElement, MissingLeadsReport>(({ from, to, days }, ref) => {
+  const cell: React.CSSProperties = { border: '1px solid #cfd6e4', padding: '9px 11px', fontSize: 13, textAlign: 'left' };
+  const missedCount = days.reduce((total, day) => total + day.employees.length, 0);
+  return <div ref={ref} style={{ width: 900, background: '#fff', fontFamily: 'Inter, Arial, sans-serif', color: '#1b2437', paddingBottom: 16 }}>
+    <header style={{ background: '#9f1239', color: '#fff', padding: '18px 20px' }}>
+      <div style={{ fontSize: 23, fontWeight: 800 }}>MISSED LEAD SUBMISSIONS</div>
+      <div style={{ marginTop: 5, fontSize: 13 }}>{fmtDate(from)} TO {fmtDate(to)} · {missedCount} EMPLOYEE-DAYS</div>
+      <div style={{ marginTop: 3, fontSize: 11 }}>CHECKED-IN BDE/BDM EMPLOYEES ONLY · ABSENT EMPLOYEES EXCLUDED</div>
+    </header>
+    <table style={{ width: 'calc(100% - 32px)', margin: 16, borderCollapse: 'collapse' }}>
+      <thead><tr style={{ background: '#dfe6f3' }}>
+        {['DATE', 'EMPLOYEE NAME'].map((heading) => <th key={heading} style={{ ...cell, fontWeight: 800 }}>{heading}</th>)}
+      </tr></thead>
+      <tbody>{days.flatMap((day) => day.employees.map((employee, index) => <tr key={`${day.dateKey}-${employee.id}`} style={{ background: index % 2 ? '#f8fafc' : '#fff' }}>
+        <td style={cell}>{upper(fmtDate(day.dateKey))}</td>
+        <td style={{ ...cell, fontWeight: 700 }}>{upper(employee.name)}</td>
+      </tr>))}
+        {!missedCount && <tr><td colSpan={2} style={{ ...cell, textAlign: 'center', color: '#64748b' }}>NO CHECKED-IN BDE/BDM EMPLOYEES MISSED A LEAD SUBMISSION.</td></tr>}
+      </tbody>
+    </table>
+  </div>;
+});
