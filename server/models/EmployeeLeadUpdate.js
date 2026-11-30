@@ -10,7 +10,7 @@ const leadSchema = new mongoose.Schema({
   requirement: { type: String, trim: true, maxlength: 2000 },
   assignedTo: { type: String, required: true, trim: true, maxlength: 100 },
   leadStatus: { type: String, required: true, enum: ['Cold', 'Warm', 'Hot'] },
-  paymentStatus: { type: String, required: true, trim: true, maxlength: 500 },
+  paymentStatus: { type: String, trim: true, maxlength: 500, default: '' },
   remarks: { type: String, trim: true, maxlength: 1000, default: '' },
   leaderRemarks: { type: String, trim: true, maxlength: 500, default: '' },
   documents: {
