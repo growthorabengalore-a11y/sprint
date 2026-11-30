@@ -19,7 +19,7 @@ test('employee lead updates remain editable within one hour regardless of select
   assert.equal(isEmployeeLeadUpdateEditable({ ...update, createdAt: new Date('2026-11-24T12:00:01.000Z') }, now), false);
 });
 
-test('new lead submissions allow an empty payment status', () => {
+test('new lead submissions allow an empty payment status and give stored documents Mongo IDs', () => {
   const submission = new EmployeeLeadUpdate({
     employee: '507f1f77bcf86cd799439011',
     dateKey: '2026-11-24',
@@ -40,5 +40,18 @@ test('new lead submissions allow an empty payment status', () => {
     }],
   });
 
+  assert.equal(submission.validateSync(), undefined);
+  assert.equal(submission.leads[0].documents.length, 0);
+
+  submission.leads[0].documents.push({
+    path: 'lead-updates/example.pdf',
+    originalName: 'example.pdf',
+    mimeType: 'application/pdf',
+  });
+  const document = submission.leads[0].documents[0];
+  document.url = `/lead-updates/${submission._id}/files/${document._id}`;
+
+  assert.match(String(document._id), /^[a-f\d]{24}$/i);
+  assert.equal(document.url, `/lead-updates/${submission._id}/files/${document._id}`);
   assert.equal(submission.validateSync(), undefined);
 });

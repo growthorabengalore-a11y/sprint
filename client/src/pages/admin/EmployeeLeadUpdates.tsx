@@ -8,7 +8,7 @@ import { fmtDate } from '../../utils/format';
 import { downloadPng } from '../../utils/exportPng';
 import EmployeeLeadUpdatesPng, { EmployeeLeadUpdatesReportRow } from '../../reports/EmployeeLeadUpdatesPng';
 
-type Document = { id: string; name: string; mimeType: string };
+type Document = { id: string; name: string; mimeType: string; url: string };
 type Lead = {
   phone: string;
   companyName: string;
@@ -32,8 +32,7 @@ const submittedAt = (value: string) => new Date(value).toLocaleString('en-IN', {
   timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
 });
 
-function LeadDocumentTile({ updateId, document, onPreview }: {
-  updateId: string;
+function LeadDocumentTile({ document, onPreview }: {
   document: Document;
   onPreview: (src: string) => void;
 }) {
@@ -42,7 +41,7 @@ function LeadDocumentTile({ updateId, document, onPreview }: {
   useEffect(() => {
     let active = true;
     let objectUrl = '';
-    api.get(`/lead-updates/admin/${updateId}/files/${document.id}`, { responseType: 'blob' }).then(({ data }) => {
+    api.get(document.url, { responseType: 'blob' }).then(({ data }) => {
       if (!active) return;
       objectUrl = URL.createObjectURL(data);
       setSrc(objectUrl);
@@ -53,7 +52,7 @@ function LeadDocumentTile({ updateId, document, onPreview }: {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [updateId, document.id]);
+  }, [document.url]);
   return <button type="button" className="flex w-36 flex-col items-center rounded-lg border border-slate-200 p-2 text-left hover:border-crimson-400" onClick={() => src && onPreview(src)} disabled={!src}>
     {src && document.mimeType.startsWith('image/') ? <img src={src} alt={upper(document.name)} className="h-20 w-full object-contain" />
       : <FiFileText className="my-5 text-crimson-600" size={28} />}
@@ -88,7 +87,7 @@ function LeadDetails({ row, onClose }: { row: LeadRow; onClose: () => void }) {
       <div className="mt-4">
         <h3 className="mb-2 text-sm font-bold">UPLOADED DOCUMENTS</h3>
         {!row.lead.documents.length ? <p className="text-sm text-slate-500">NO DOCUMENTS UPLOADED.</p> : <div className="flex flex-wrap gap-2">
-          {row.lead.documents.map((document) => <LeadDocumentTile key={document.id} updateId={row.update.id} document={document} onPreview={(src) => setPreview({ document, src })} />)}
+          {row.lead.documents.map((document) => <LeadDocumentTile key={document.id} document={document} onPreview={(src) => setPreview({ document, src })} />)}
         </div>}
       </div>
     </Modal>

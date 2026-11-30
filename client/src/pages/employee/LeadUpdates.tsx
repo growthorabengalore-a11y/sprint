@@ -8,7 +8,7 @@ import EmployeeLeadUpdatesPng from '../../reports/EmployeeLeadUpdatesPng';
 import { downloadPng } from '../../utils/exportPng';
 import { fmtDate } from '../../utils/format';
 
-type Document = { id: string; name: string; mimeType: string };
+type Document = { id: string; name: string; mimeType: string; url: string };
 type LeadDetail = {
   phone: string;
   companyName: string;

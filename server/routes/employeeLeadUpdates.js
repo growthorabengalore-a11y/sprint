@@ -107,6 +107,7 @@ function safeUpdate(update, employee, editableUntil = null) {
         id: String(document._id),
         name: document.originalName,
         mimeType: document.mimeType,
+        url: document.url || `/lead-updates/${update._id}/files/${document._id}`,
       })),
     })),
     createdAt: update.createdAt,
@@ -222,6 +223,19 @@ async function sendLeadDocument(req, res, employeeOnly) {
   res.sendFile(target);
 }
 
+async function ensureDocumentUrls(update) {
+  let changed = false;
+  for (const lead of update.leads || []) {
+    for (const document of lead.documents || []) {
+      if (!document.url) {
+        document.url = `/lead-updates/${update._id}/files/${document._id}`;
+        changed = true;
+      }
+    }
+  }
+  if (changed) await update.save();
+}
+
 r.use(requireAuth, blockIfMustChange);
 
 r.get('/company-availability', requireRole('employee'), wrap(async (req, res) => {
@@ -236,14 +250,17 @@ r.get('/company-availability', requireRole('employee'), wrap(async (req, res) =>
 }));
 
 r.get('/my', requireRole('employee'), wrap(async (req, res) => {
-  const updates = await EmployeeLeadUpdate.find({ employee: req.user._id }).sort({ createdAt: -1 }).limit(1000).lean();
+  const updates = await EmployeeLeadUpdate.find({ employee: req.user._id }).sort({ createdAt: -1 }).limit(1000);
   const now = new Date();
-  res.json({ ok: true, items: updates.map((update) => {
+  const items = [];
+  for (const update of updates) {
+    await ensureDocumentUrls(update);
     const editableUntil = isEmployeeLeadUpdateEditable(update, now)
       ? new Date(new Date(update.createdAt).getTime() + editWindowMs).toISOString()
       : null;
-    return safeUpdate(update, req.user, editableUntil);
-  }) });
+    items.push(safeUpdate(update, req.user, editableUntil));
+  }
+  res.json({ ok: true, items });
 }));
 
 r.post('/', requireRole('employee'), uploadDocuments, wrap(async (req, res) => {
@@ -264,7 +281,12 @@ r.post('/', requireRole('employee'), uploadDocuments, wrap(async (req, res) => {
         documents,
       }],
     });
+    for (const document of update.leads[0].documents) {
+      document.url = `/lead-updates/${update._id}/files/${document._id}`;
+    }
+    await update.save();
   } catch (error) {
+    if (update) await update.deleteOne();
     await removeDocuments(documents);
     throw error;
   }
@@ -292,6 +314,9 @@ r.put('/:id', requireRole('employee'), uploadDocuments, wrap(async (req, res) =>
     leaderRemarks: currentLead?.leaderRemarks || '',
     documents: [...retainedDocuments, ...newDocuments],
   }];
+  for (const document of update.leads[0].documents) {
+    document.url = `/lead-updates/${update._id}/files/${document._id}`;
+  }
   update.leaderRemarks = undefined;
   update.assignedTo = undefined;
   update.leadStatus = undefined;
@@ -316,8 +341,11 @@ r.delete('/:id', requireRole('employee'), wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-r.get('/:id/files/:fileId', requireRole('employee'), wrap(async (req, res) => {
-  await sendLeadDocument(req, res, true);
+r.get('/:id/files/:fileId', (req, res, next) => {
+  if (req.user.role === 'employee') return next();
+  return requireAdminPage('leads')(req, res, next);
+}, wrap(async (req, res) => {
+  await sendLeadDocument(req, res, req.user.role === 'employee');
 }));
 
 r.get('/admin/:id/files/:fileId', requireAdminPage('leads'), wrap(async (req, res) => {
@@ -335,14 +363,17 @@ r.get('/admin', requireAdminPage('leads'), wrap(async (req, res) => {
     if (!mongoose.isValidObjectId(req.query.employeeId)) throw new HttpError(400, 'Invalid employee');
     query.employee = scopedEmployees.some((id) => String(id) === String(req.query.employeeId)) ? req.query.employeeId : { $in: [] };
   }
-  const updates = await EmployeeLeadUpdate.find(query).sort({ createdAt: -1 }).limit(2000).lean();
+  const updates = await EmployeeLeadUpdate.find(query).sort({ createdAt: -1 }).limit(2000);
   const employeeIds = [...new Set(updates.map((update) => String(update.employee)))];
   const employees = await User.find({ _id: { $in: employeeIds } }).select('_id name employeeId').lean();
   const employeeById = new Map(employees.map((employee) => [String(employee._id), employee]));
-  res.json({ ok: true, items: updates.flatMap((update) => {
+  const items = [];
+  for (const update of updates) {
+    await ensureDocumentUrls(update);
     const employee = employeeById.get(String(update.employee));
-    return employee ? [safeUpdate(update, employee)] : [];
-  }) });
+    if (employee) items.push(safeUpdate(update, employee));
+  }
+  res.json({ ok: true, items });
 }));
 
 async function findEditableUpdate(id, employeeId) {

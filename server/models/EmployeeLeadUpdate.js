@@ -1,5 +1,12 @@
 import mongoose from 'mongoose';
 
+const documentSchema = new mongoose.Schema({
+  path: { type: String, required: true },
+  url: { type: String, trim: true },
+  originalName: { type: String, required: true, maxlength: 200 },
+  mimeType: { type: String, required: true },
+});
+
 const leadSchema = new mongoose.Schema({
   phone: { type: String, trim: true, maxlength: 30 },
   companyName: { type: String, trim: true, maxlength: 150 },
@@ -13,14 +20,7 @@ const leadSchema = new mongoose.Schema({
   paymentStatus: { type: String, trim: true, maxlength: 500, default: '' },
   remarks: { type: String, trim: true, maxlength: 1000, default: '' },
   leaderRemarks: { type: String, trim: true, maxlength: 500, default: '' },
-  documents: {
-    type: [{
-      path: { type: String, required: true },
-      originalName: { type: String, required: true, maxlength: 200 },
-      mimeType: { type: String, required: true },
-    }],
-    default: [],
-  },
+  documents: { type: [documentSchema], default: [] },
 }, { _id: false });
 
 const schema = new mongoose.Schema({

@@ -16,7 +16,7 @@ export type EmployeeLeadUpdatesReportRow = {
     requirement: string;
     assignedTo: string;
     remarks: string;
-    documents: { id: string; name: string; mimeType: string }[];
+    documents: { id: string; name: string; mimeType: string; url: string }[];
     leadCount?: number;
   }[];
   createdAt: string;
