@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 
 const ISSUER = 'growthora-attendance';
 const AUDIENCE = 'attendance-fallback';
-export const ATTENDANCE_FALLBACK_WAIT_SECONDS = 60;
+export const ATTENDANCE_FALLBACK_WAIT_SECONDS = 20;
 
 export class AttendanceFallbackError extends Error {
   constructor(code) {

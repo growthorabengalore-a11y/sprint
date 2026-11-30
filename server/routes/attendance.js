@@ -128,14 +128,14 @@ r.post('/fallback/:mode', ...emp, faceLimiter, wrap(async (req, res) => {
     verifyAttendanceFallbackToken(fallbackToken, req.user._id, mode, env.jwtSecret);
   } catch (error) {
     if (error instanceof AttendanceFallbackError && error.code === 'WAIT') {
-      throw new HttpError(425, 'Please try face verification for at least 1 minute before marking attendance');
+      throw new HttpError(425, 'Please try face verification for at least 20 seconds before marking attendance');
     }
     if (error instanceof AttendanceFallbackError) throw new HttpError(403, 'Fallback session is invalid or expired. Restart face verification.');
     throw error;
   }
 
   const { s, dateKey, att } = await today(req.user._id);
-  const verification = { method: 'fallback', reason: 'Face verification unavailable after 1 minute' };
+  const verification = { method: 'fallback', reason: 'Face verification unavailable after 20 seconds' };
   if (mode === 'check-in') {
     if (att) throw new HttpError(409, 'Already checked in today');
     try {
