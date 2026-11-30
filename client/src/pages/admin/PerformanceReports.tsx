@@ -3,7 +3,7 @@ import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, R
 import { FiDownload, FiRefreshCw } from 'react-icons/fi';
 import { useFetch } from '../../components/useFetch';
 import { ErrorBox, Skeleton, StatusBadge, toast } from '../../components/ui';
-import { fmtMinutes, inr, pct, fmtDate, rangeFor, monthWeeks, payCell, nowStamp, addDays } from '../../utils/format';
+import { fmtMinutes, inr, pct, fmtDate, rangeFor, monthWeeks, payCell, nowStamp, addDays, lastOfMonth } from '../../utils/format';
 import { downloadPng } from '../../utils/exportPng';
 import RangeSprintPng from '../../reports/RangeSprintPng';
 import PerformerSprintPng from '../../reports/PerformerSprintPng';
@@ -23,38 +23,49 @@ export default function PerformanceReports() {
   const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const defaultWeeklyRange = useMemo(() => {
     const date = new Date(`${todayKey}T00:00:00Z`);
-    const from = addDays(todayKey, -((date.getUTCDay() - ws + 7) % 7));
-    return { from, to: addDays(from, 6) };
-  }, [todayKey, ws]);
+    const from = addDays(todayKey, -((date.getUTCDay() - 1 + 7) % 7));
+    return { from, to: addDays(from, 5) };
+  }, [todayKey]);
   const [weeklyDates, setWeeklyDates] = useState<{ from: string; to: string } | null>(null);
   const weeklyRange = weeklyDates || defaultWeeklyRange;
   const weeklyDateSpan = weeklyRange.from && weeklyRange.to
     ? (Date.parse(`${weeklyRange.to}T00:00:00Z`) - Date.parse(`${weeklyRange.from}T00:00:00Z`)) / 86_400_000 + 1
     : 0;
   const weeklyReady = !!weeklyRange.from && !!weeklyRange.to && weeklyRange.from <= weeklyRange.to && weeklyDateSpan <= 400;
-  const weeklyWeekCount = 4;
+  const [weeklyYear, weeklyMonth] = weeklyRange.from.split('-').map(Number);
+  const monthlyRange = weeklyRange.from ? {
+    from: `${weeklyYear}-${String(weeklyMonth).padStart(2, '0')}-01`,
+    to: lastOfMonth(weeklyYear, weeklyMonth - 1),
+  } : { from: '', to: '' };
+  const monthlyReady = !!monthlyRange.from && !!monthlyRange.to;
   const emps = useFetch('/employees', { limit: 200 });
   const { data, loading, error, reload } = useFetch(ready ? '/sprints/report' : null, { ...range, employeeId: emp || undefined });
   const weeklyReport = useFetch(weeklyReady ? '/sprints/report' : null, { ...weeklyRange, employeeId: emp || undefined });
+  const monthlyReport = useFetch(monthlyReady ? '/sprints/report' : null, { ...monthlyRange, employeeId: emp || undefined });
   const weeklyDataMatchesRange = weeklyReport.data?.from === weeklyRange.from && weeklyReport.data?.to === weeklyRange.to;
+  const monthlyDataMatchesRange = monthlyReport.data?.from === monthlyRange.from && monthlyReport.data?.to === monthlyRange.to;
   const png = useRef<HTMLDivElement>(null);
   const performerPng = useRef<HTMLDivElement>(null);
   const weeklyPng = useRef<HTMLDivElement>(null);
-  const weeklyRows = useMemo(() => (weeklyReport.data?.employees || []).map((employee: any) => {
-    const talkTarget = 600 * 4;
-    const leadsTarget = 14 * 4;
+  const weeklyRows = useMemo(() => (weeklyDataMatchesRange && monthlyDataMatchesRange ? weeklyReport.data?.employees || [] : []).map((employee: any) => {
+    const monthlyEmployee = monthlyReport.data?.employees.find((item: any) =>
+      item._id === employee._id || item.employeeId === employee.employeeId);
+    const monthlyTalkMinutes = monthlyEmployee?.talkMinutes || 0;
+    const monthlyLeads = monthlyEmployee?.leads || 0;
+    const monthlyTalkTarget = 600 * 4;
+    const monthlyLeadsTarget = 14 * 4;
     return {
     name: employee.name,
-    talkTarget,
-    talkMinutes: employee.talkMinutes,
-    leadsTarget,
-    leads: employee.leads,
+    weeklyTalkMinutes: employee.talkMinutes,
+    weeklyLeads: employee.leads,
+    monthlyTalkMinutes,
+    monthlyLeads,
     performance: (
-      Math.min(employee.talkMinutes / talkTarget, 1) +
-      Math.min(employee.leads / leadsTarget, 1)
+      Math.min(monthlyTalkMinutes / monthlyTalkTarget, 1) +
+      Math.min(monthlyLeads / monthlyLeadsTarget, 1)
     ) * 50,
   };
-  }), [weeklyReport.data, weeklyWeekCount]);
+  }), [weeklyReport.data, monthlyReport.data, weeklyDataMatchesRange, monthlyDataMatchesRange]);
   const performerGroups = useMemo(() => {
     const employees = (data?.employees || []).map((employee: any) => {
       const totals = employee.rows.reduce((sum: any, row: any) => ({
@@ -134,15 +145,15 @@ export default function PerformanceReports() {
       <section className="card overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-3 p-3">
           <div>
-          <h2 className="font-bold">Four-Week Talk Time &amp; Leads Report</h2>
+          <h2 className="font-bold">Weekly &amp; Monthly Talk Time / Leads Report</h2>
           <p className="mt-1 text-xs text-slate-500">
-            Four-week targets: 40 hours of talk time and 56 leads. Archived totals use the selected date range. Overall performance averages achievement against both four-week targets, capped at 100% per target.
+            Weekly targets are 10 hours and 14 leads. Monthly archived totals cover {fmtDate(monthlyRange.from)} to {fmtDate(monthlyRange.to)}; overall performance is measured against four-week targets of 40 hours and 56 leads.
           </p>
           </div>
           <div className="flex flex-wrap items-end gap-2">
-            <div><label className="label" htmlFor="weekly-report-from">From</label><input id="weekly-report-from" type="date" className="input" value={weeklyRange.from} onChange={(event) => setWeeklyDates({ ...weeklyRange, from: event.target.value })} /></div>
-            <div><label className="label" htmlFor="weekly-report-to">To</label><input id="weekly-report-to" type="date" className="input" value={weeklyRange.to} onChange={(event) => setWeeklyDates({ ...weeklyRange, to: event.target.value })} /></div>
-            <button className="btn btn-ghost" disabled={!weeklyDataMatchesRange || weeklyReport.loading || !weeklyReady || busy !== null} onClick={() => exp('weekly')}>
+            <div><label className="label" htmlFor="weekly-report-from">From (Monday)</label><input id="weekly-report-from" type="date" className="input" value={weeklyRange.from} onChange={(event) => setWeeklyDates({ ...weeklyRange, from: event.target.value })} /></div>
+            <div><label className="label" htmlFor="weekly-report-to">To (Saturday)</label><input id="weekly-report-to" type="date" className="input" value={weeklyRange.to} onChange={(event) => setWeeklyDates({ ...weeklyRange, to: event.target.value })} /></div>
+            <button className="btn btn-ghost" disabled={!weeklyDataMatchesRange || !monthlyDataMatchesRange || weeklyReport.loading || monthlyReport.loading || !weeklyReady || busy !== null} onClick={() => exp('weekly')}>
             <FiDownload /> {busy === 'weekly' ? 'Preparing…' : 'Download Weekly PNG'}
             </button>
           </div>
@@ -150,21 +161,23 @@ export default function PerformanceReports() {
         {weeklyRange.from > weeklyRange.to && <div className="px-3 pb-3 text-sm text-red-700">From date must be on or before To date.</div>}
         {weeklyDateSpan > 400 && <div className="px-3 pb-3 text-sm text-red-700">The weekly report date range cannot exceed 400 days.</div>}
         {weeklyReport.error && <div className="px-3 pb-3"><ErrorBox text={weeklyReport.error} onRetry={weeklyReport.reload} /></div>}
+        {monthlyReport.error && <div className="px-3 pb-3"><ErrorBox text={monthlyReport.error} onRetry={monthlyReport.reload} /></div>}
         <table className="w-full">
-          <thead><tr>{['Agent', 'Total Talk Time Target (4 × 10 hours)', 'Archived Talk Time', 'Total Leads Target (4 × 14)', 'Archived Leads', 'Overall Performance'].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
-          <tbody>{weeklyReport.data?.employees.map((employee: any, index: number) => {
-            const row = weeklyRows[index];
-            return <tr key={employee.employeeId}>
+          <thead><tr>{['Agent', 'Weekly Talk Time Target', 'Archived Talk Time (Week)', 'Weekly Leads Target', 'Archived Leads (Week)', 'Total Talk Time (Month)', 'Total Leads (Month)', 'Overall Performance (Month)'].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+          <tbody>{weeklyRows.map((row: any) => {
+            return <tr key={row.employeeId}>
               <td className="td font-semibold">{row.name}</td>
-              <td className="td">{fmtMinutes(row.talkTarget)}</td>
-              <td className="td">{fmtMinutes(row.talkMinutes)}</td>
-              <td className="td">{row.leadsTarget}</td>
-              <td className="td">{row.leads}</td>
+              <td className="td">{fmtMinutes(600)}</td>
+              <td className="td">{fmtMinutes(row.weeklyTalkMinutes)}</td>
+              <td className="td">14</td>
+              <td className="td">{row.weeklyLeads}</td>
+              <td className="td">{fmtMinutes(row.monthlyTalkMinutes)}</td>
+              <td className="td">{row.monthlyLeads}</td>
               <td className="td font-bold">{pct(row.performance)}</td>
             </tr>;
           })}
-            {weeklyReport.loading && !weeklyReport.data && <tr><td className="td text-center text-slate-500" colSpan={6}>Loading weekly report…</td></tr>}
-            {!weeklyReport.data?.employees.length && !weeklyReport.loading && <tr><td className="td text-center text-slate-500" colSpan={6}>No data</td></tr>}
+            {(weeklyReport.loading || monthlyReport.loading || !weeklyDataMatchesRange || !monthlyDataMatchesRange) && !weeklyRows.length && <tr><td className="td text-center text-slate-500" colSpan={8}>Loading weekly and monthly reports…</td></tr>}
+            {weeklyDataMatchesRange && monthlyDataMatchesRange && !weeklyRows.length && !weeklyReport.loading && !monthlyReport.loading && <tr><td className="td text-center text-slate-500" colSpan={8}>No data</td></tr>}
           </tbody>
         </table>
       </section>
@@ -173,31 +186,33 @@ export default function PerformanceReports() {
       {(data || weeklyReport.data) && <div style={{ position: 'fixed', left: -12000, top: 0 }} aria-hidden>
         {data && <RangeSprintPng ref={png} data={data} title={title} />}
         {data && <PerformerSprintPng ref={performerPng} from={range.from} to={range.to} groups={performerGroups} />}
-        <WeeklyTalkLeadsPng ref={weeklyPng} from={weeklyRange.from} to={weeklyRange.to} rows={weeklyRows} />
+        <WeeklyTalkLeadsPng ref={weeklyPng} from={weeklyRange.from} to={weeklyRange.to} monthlyFrom={monthlyRange.from} monthlyTo={monthlyRange.to} rows={weeklyRows} />
       </div>}
     </div>
   );
 }
 function Chart({ title, children }: any) { return <div className="card p-3"><div className="mb-2 text-sm font-bold">{title}</div><div className="h-56"><ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer></div></div>; }
 
-const WeeklyTalkLeadsPng = forwardRef<HTMLDivElement, { from: string; to: string; rows: { name: string; talkTarget: number; talkMinutes: number; leadsTarget: number; leads: number; performance: number }[] }>(({ from, to, rows }, ref) => {
+const WeeklyTalkLeadsPng = forwardRef<HTMLDivElement, { from: string; to: string; monthlyFrom: string; monthlyTo: string; rows: { name: string; weeklyTalkMinutes: number; weeklyLeads: number; monthlyTalkMinutes: number; monthlyLeads: number; performance: number }[] }>(({ from, to, monthlyFrom, monthlyTo, rows }, ref) => {
   const cell: React.CSSProperties = { border: '1px solid #cfd6e4', padding: '9px 11px', fontSize: 13, textAlign: 'left' };
   return <div ref={ref} style={{ width: 1100, background: '#fff', fontFamily: 'Inter, Arial, sans-serif', color: '#1b2437', paddingBottom: 16 }}>
     <header style={{ background: '#1f3a6e', color: '#fff', padding: '18px 20px' }}>
-      <div style={{ fontSize: 24, fontWeight: 800 }}>Four-Week Talk Time &amp; Leads Report</div>
-      <div style={{ marginTop: 5, fontSize: 13 }}>{fmtDate(from)} to {fmtDate(to)}</div>
+      <div style={{ fontSize: 24, fontWeight: 800 }}>Weekly &amp; Monthly Talk Time / Leads Report</div>
+      <div style={{ marginTop: 5, fontSize: 13 }}>WEEK: {fmtDate(from)} TO {fmtDate(to)} · MONTH: {fmtDate(monthlyFrom)} TO {fmtDate(monthlyTo)}</div>
     </header>
     <table style={{ width: 'calc(100% - 32px)', margin: 16, borderCollapse: 'collapse' }}>
-      <thead><tr style={{ background: '#dfe6f3' }}>{['Agent', 'Total Talk Time Target (4 × 10 hours)', 'Archived Talk Time', 'Total Leads Target (4 × 14)', 'Archived Leads', 'Overall Performance'].map((heading) => <th key={heading} style={{ ...cell, fontWeight: 800 }}>{heading}</th>)}</tr></thead>
+      <thead><tr style={{ background: '#dfe6f3' }}>{['Agent', 'Weekly Talk Time Target', 'Archived Talk Time (Week)', 'Weekly Leads Target', 'Archived Leads (Week)', 'Total Talk Time (Month)', 'Total Leads (Month)', 'Overall Performance (Month)'].map((heading) => <th key={heading} style={{ ...cell, fontWeight: 800 }}>{heading}</th>)}</tr></thead>
       <tbody>{rows.map((row, index) => <tr key={`${row.name}-${index}`} style={{ background: index % 2 ? '#f8fafc' : '#fff' }}>
         <td style={{ ...cell, fontWeight: 700 }}>{row.name}</td>
-        <td style={cell}>{fmtMinutes(row.talkTarget)}</td>
-        <td style={cell}>{fmtMinutes(row.talkMinutes)}</td>
-        <td style={cell}>{row.leadsTarget}</td>
-        <td style={cell}>{row.leads}</td>
+        <td style={cell}>{fmtMinutes(600)}</td>
+        <td style={cell}>{fmtMinutes(row.weeklyTalkMinutes)}</td>
+        <td style={cell}>14</td>
+        <td style={cell}>{row.weeklyLeads}</td>
+        <td style={cell}>{fmtMinutes(row.monthlyTalkMinutes)}</td>
+        <td style={cell}>{row.monthlyLeads}</td>
         <td style={{ ...cell, fontWeight: 800 }}>{pct(row.performance)}</td>
       </tr>)}
-        {!rows.length && <tr><td colSpan={6} style={{ ...cell, textAlign: 'center', color: '#64748b' }}>No data</td></tr>}
+        {!rows.length && <tr><td colSpan={8} style={{ ...cell, textAlign: 'center', color: '#64748b' }}>No data</td></tr>}
       </tbody>
     </table>
     <footer style={{ padding: '0 20px', fontSize: 11, color: '#64748b' }}>Generated: {nowStamp()} (IST)</footer>
