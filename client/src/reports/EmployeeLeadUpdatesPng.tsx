@@ -15,6 +15,8 @@ export type EmployeeLeadUpdatesReportRow = {
     paidUpCapital: string;
     requirement: string;
     assignedTo: string;
+    leadStatus?: string;
+    paymentStatus?: string;
     remarks: string;
     documents: { id: string; name: string; mimeType: string; url: string }[];
     leadCount?: number;

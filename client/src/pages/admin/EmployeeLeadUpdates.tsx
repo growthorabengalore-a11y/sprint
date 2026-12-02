@@ -18,6 +18,8 @@ type Lead = {
   paidUpCapital: string;
   requirement: string;
   assignedTo: string;
+  leadStatus?: string;
+  paymentStatus?: string;
   remarks: string;
   documents: Document[];
   leadCount?: number;
@@ -112,6 +114,15 @@ async function generatePdf(groups: ReportGroup[], range: DateRange) {
   const margin = 12;
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
+  const contentWidth = pageWidth - margin * 2;
+  const bottom = pageHeight - margin;
+  const columns = [
+    { title: 'WHO SUBMITTED', width: 43 },
+    { title: 'CLIENT NUMBER', width: 31 },
+    { title: 'CLIENT COMPANY NAME', width: 57 },
+    { title: 'DATE & TIME', width: 43 },
+    { title: 'STATUS / REMARK', width: contentWidth - 174 },
+  ];
   let y = margin;
   const addHeader = () => {
     pdf.setFillColor(159, 18, 57);
@@ -126,40 +137,91 @@ async function generatePdf(groups: ReportGroup[], range: DateRange) {
     pdf.setTextColor(25, 35, 55);
     y = 31;
   };
-  const write = (value: string, bold = false, size = 8.5) => {
-    pdf.setFont('helvetica', bold ? 'bold' : 'normal');
-    pdf.setFontSize(size);
-    const lines = pdf.splitTextToSize(value.toLocaleUpperCase(), pageWidth - margin * 2);
-    const height = lines.length * (size * 0.42) + 2;
-    if (y + height > pageHeight - margin) {
+  const addTableHeader = () => {
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.5);
+    pdf.setFillColor(223, 230, 243);
+    pdf.setDrawColor(190, 199, 215);
+    let x = margin;
+    columns.forEach((column) => {
+      pdf.rect(x, y, column.width, 9, 'FD');
+      pdf.setTextColor(45, 55, 72);
+      pdf.text(column.title, x + 2, y + 5.8);
+      x += column.width;
+    });
+    y += 9;
+  };
+  const addRecipientHeader = (recipient: string, count: number) => {
+    pdf.setFillColor(255, 237, 213);
+    pdf.setDrawColor(251, 146, 60);
+    pdf.rect(margin, y, contentWidth, 9, 'FD');
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(9);
+    pdf.setTextColor(124, 45, 18);
+    pdf.text(`${recipient.toLocaleUpperCase()} · ${count} LEAD${count === 1 ? '' : 'S'}`, margin + 3, y + 6);
+    y += 9;
+  };
+  const startPage = (recipient: string, count: number) => {
+    pdf.addPage();
+    addHeader();
+    addRecipientHeader(recipient, count);
+    addTableHeader();
+  };
+  addHeader();
+  const byRecipient = new Map<string, LeadRow[]>();
+  groups.flatMap((group) => group.rows).forEach((row) => {
+    const recipient = row.lead.assignedTo.trim() || 'Unassigned';
+    const rows = byRecipient.get(recipient) || [];
+    rows.push(row);
+    byRecipient.set(recipient, rows);
+  });
+  const recipients = [...byRecipient.entries()].sort(([nameA], [nameB]) => nameA.localeCompare(nameB));
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(10);
+  pdf.text(`TOTAL LEADS: ${groups.reduce((sum, group) => sum + group.rows.length, 0)} · LEADS SHARED TO: ${recipients.length} PEOPLE`, margin, y);
+  y += 8;
+  recipients.forEach(([recipient, rows]) => {
+    if (y + 18 > bottom) {
       pdf.addPage();
       addHeader();
     }
-    pdf.text(lines, margin, y);
-    y += height;
-  };
-  addHeader();
-  write(`TOTAL EMPLOYEES: ${groups.length} · TOTAL LEADS: ${groups.reduce((sum, group) => sum + group.totalLeads, 0)}`, true, 10);
-  groups.forEach((group) => {
-    y += 3;
-    write(`${group.employeeName} · ${group.totalLeads} TOTAL LEADS`, true, 11);
-    group.rows.forEach(({ update, lead }, index) => {
-      write(`${index + 1}. DATE: ${upper(fmtDate(update.dateKey))} · SUBMITTED: ${submittedAt(update.createdAt)}`, true);
-      [
-        ['LEADS SHARED BY', group.employeeName],
-        ['PHONE', lead.phone], ['COMPANY', lead.companyName], ['EMAIL', lead.email],
-        ['SCOPE OF WORK', lead.scopeOfWork], ['PAID-UP CAPITAL', lead.paidUpCapital],
-        ['REQUIREMENT', lead.requirement], ['LEADS SHARED TO', lead.assignedTo],
-        ['REMARKS', lead.remarks], ['DOCUMENTS', lead.documents.map((document) => document.name).join(', ')],
-      ].forEach(([label, value]) => write(`${label}: ${value || '—'}`));
-      y += 2;
-      if (index < group.rows.length - 1) {
-        pdf.setDrawColor(210, 216, 228);
-        pdf.line(margin, y, pageWidth - margin, y);
-        y += 3;
-      }
+    addRecipientHeader(recipient, rows.length);
+    addTableHeader();
+    rows.forEach(({ update, lead }) => {
+      const statusRemark = [
+        lead.leadStatus ? `Status: ${lead.leadStatus}` : '',
+        lead.paymentStatus ? `Payment: ${lead.paymentStatus}` : '',
+        lead.remarks ? `Remark: ${lead.remarks}` : '',
+      ].filter(Boolean).join('\n') || '—';
+      const values = [
+        update.employeeName,
+        lead.phone || '—',
+        lead.companyName || '—',
+        submittedAt(update.createdAt),
+        statusRemark,
+      ];
+      const wrapped = values.map((value, index) => pdf.splitTextToSize(String(value), columns[index].width - 4));
+      const rowHeight = Math.max(10, ...wrapped.map((lines) => lines.length * 3.8 + 4));
+      if (y + rowHeight > bottom) startPage(recipient, rows.length);
+      let x = margin;
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(7.5);
+      pdf.setDrawColor(205, 211, 222);
+      wrapped.forEach((lines, index) => {
+        pdf.rect(x, y, columns[index].width, rowHeight);
+        pdf.setTextColor(35, 43, 58);
+        pdf.text(lines, x + 2, y + 4.5, { lineHeightFactor: 1.15 });
+        x += columns[index].width;
+      });
+      y += rowHeight;
     });
+    y += 5;
   });
+  if (!recipients.length) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(10);
+    pdf.text('NO LEADS FOUND FOR THE SELECTED DATE RANGE.', margin, y);
+  }
   pdf.save(`Employee-Leads-${range.from}-to-${range.to}.pdf`);
 }
 
