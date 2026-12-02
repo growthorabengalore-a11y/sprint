@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useRef, useState } from 'react';
+import { FormEvent, Fragment, useMemo, useRef, useState } from 'react';
 import { FiAward, FiDollarSign, FiDownload, FiEdit2, FiPlus, FiTrash2 } from 'react-icons/fi';
 import { api, errMsg } from '../../api';
 import { Confirm, Empty, ErrorBox, Modal, Skeleton, toast } from '../../components/ui';
@@ -16,7 +16,9 @@ type Member = {
   targetForPeriod: number | null;
   archived: number;
   performance: number | null;
+  payments: Payment[];
 };
+type Payment = { id: string; amount: number; dateKey: string };
 type EditableMember = Pick<Member, 'id' | 'name' | 'designation'>;
 type Team = {
   id: string;
@@ -98,22 +100,23 @@ function MemberForm({ initial, teamName, busy, onClose, onSave }: {
   </Modal>;
 }
 
-function PaymentForm({ memberName, busy, onClose, onSave }: {
+function PaymentForm({ memberName, initial, busy, onClose, onSave }: {
   memberName: string;
+  initial?: Payment;
   busy: boolean;
   onClose: () => void;
   onSave: (amount: number) => Promise<void>;
 }) {
-  const [amount, setAmount] = useState('');
+  const [amount, setAmount] = useState(initial ? String(initial.amount) : '');
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void onSave(Number(amount));
   };
-  return <Modal title={`Enter closure payment · ${memberName}`} onClose={onClose}>
+  return <Modal title={`${initial ? 'Edit closure payment' : 'Enter closure payment'} · ${memberName}`} onClose={onClose}>
     <form className="space-y-4" onSubmit={submit}>
-      <p className="text-sm text-slate-500">This amount will be added to the member’s archived total for today.</p>
+      <p className="text-sm text-slate-500">{initial ? `Update the payment recorded on ${fmtDate(initial.dateKey)}.` : 'This amount will be added to the member’s archived total for today.'}</p>
       <div><label className="label" htmlFor="rewards-payment-amount">Amount closed (₹)</label><input id="rewards-payment-amount" autoFocus type="number" min={1} max={1000000000} step={1} required className="input" value={amount} onChange={(event) => setAmount(event.target.value)} /></div>
-      <div className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button><button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Add payment'}</button></div>
+      <div className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button><button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : initial ? 'Save amount' : 'Add payment'}</button></div>
     </form>
   </Modal>;
 }
@@ -124,7 +127,8 @@ export default function GreaterRewards() {
   const [memberEditor, setMemberEditor] = useState<{ team: Team; member?: EditableMember } | null>(null);
   const [teamToDelete, setTeamToDelete] = useState<Team | null>(null);
   const [memberToDelete, setMemberToDelete] = useState<{ team: Team; member: Member } | null>(null);
-  const [addingPayment, setAddingPayment] = useState<{ team: Team; member: Member } | null>(null);
+  const [paymentEditor, setPaymentEditor] = useState<{ team: Team; member: Member; payment?: Payment } | null>(null);
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const reportRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -193,12 +197,18 @@ export default function GreaterRewards() {
     }
   };
   const savePayment = async (amount: number) => {
-    if (!addingPayment) return;
+    if (!paymentEditor) return;
     setBusy(true);
     try {
-      await api.post(`/greater-rewards/${addingPayment.team.id}/members/${addingPayment.member.id}/payments`, { amount });
-      setAddingPayment(null);
-      toast(`${inr(amount)} closure payment added.`);
+      const baseUrl = `/greater-rewards/${paymentEditor.team.id}/members/${paymentEditor.member.id}/payments`;
+      if (paymentEditor.payment) {
+        await api.put(`${baseUrl}/${paymentEditor.payment.id}`, { amount });
+        toast('Closure payment amount updated.');
+      } else {
+        await api.post(baseUrl, { amount });
+        toast(`${inr(amount)} closure payment added.`);
+      }
+      setPaymentEditor(null);
       await reload();
     } catch (requestError) {
       toast(errMsg(requestError), 'err');
@@ -247,17 +257,29 @@ export default function GreaterRewards() {
         </div>
         {!team.members.length ? <Empty text="No members yet. Add a team member to start recording closures." /> : <div className="overflow-x-auto">
           <table className="w-full min-w-[1180px]"><thead><tr>{['Leader Name', 'Designation', 'Weekly Target', 'Weekly Archived', 'Total Target', 'Total Archived', 'Overall Achievement', 'Actions'].map((heading, index) => <th key={`${heading}-${index}`} className="th">{heading}</th>)}</tr></thead>
-            <tbody>{team.members.map((member) => <tr key={member.id}>
-              <td className="td font-semibold">{member.name}</td><td className="td">{member.designation}</td>
-              <td className="td">{inr(member.weeklyTarget)}</td><td className="td">{inr(member.weeklyArchived)}</td>
-              <td className="td">{inr(member.targetForPeriod)}</td><td className="td font-semibold">{inr(member.archived)}</td>
-              <td className="td font-bold">{member.performance == null ? '—' : `${member.performance.toFixed(2)}%`}</td>
-              <td className="td"><div className="flex flex-wrap gap-2">
-                <button type="button" className="btn btn-ghost !min-h-[36px] !px-3 text-xs" onClick={() => setAddingPayment({ team, member })}><FiDollarSign />Add payment</button>
-                <button type="button" aria-label={`Edit ${member.name}`} className="btn btn-ghost !min-h-[36px] !px-3 text-xs" onClick={() => setMemberEditor({ team, member })}><FiEdit2 />Edit</button>
-                <button type="button" aria-label={`Delete ${member.name}`} className="btn btn-ghost !min-h-[36px] !px-3 text-xs text-red-600" onClick={() => setMemberToDelete({ team, member })}><FiTrash2 />Delete</button>
-              </div></td>
-            </tr>)}</tbody>
+            <tbody>{team.members.map((member) => <Fragment key={member.id}>
+              <tr>
+                <td className="td font-semibold">{member.name}</td><td className="td">{member.designation}</td>
+                <td className="td">{inr(member.weeklyTarget)}</td><td className="td">{inr(member.weeklyArchived)}</td>
+                <td className="td">{inr(member.targetForPeriod)}</td><td className="td font-semibold">{inr(member.archived)}</td>
+                <td className="td font-bold">{member.performance == null ? '—' : `${member.performance.toFixed(2)}%`}</td>
+                <td className="td"><div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn btn-ghost !min-h-[36px] !px-3 text-xs" onClick={() => setPaymentEditor({ team, member })}><FiDollarSign />Add payment</button>
+                  <button type="button" className="btn btn-ghost !min-h-[36px] !px-3 text-xs" disabled={!member.payments.length} onClick={() => setExpandedMemberId((current) => current === member.id ? null : member.id)}><FiEdit2 />{expandedMemberId === member.id ? 'Hide payments' : `Edit amounts (${member.payments.length})`}</button>
+                  <button type="button" aria-label={`Edit ${member.name}`} className="btn btn-ghost !min-h-[36px] !px-3 text-xs" onClick={() => setMemberEditor({ team, member })}><FiEdit2 />Edit</button>
+                  <button type="button" aria-label={`Delete ${member.name}`} className="btn btn-ghost !min-h-[36px] !px-3 text-xs text-red-600" onClick={() => setMemberToDelete({ team, member })}><FiTrash2 />Delete</button>
+                </div></td>
+              </tr>
+              {expandedMemberId === member.id && <tr><td className="td bg-slate-50" colSpan={8}>
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-slate-600">Payment history for the selected date range</p>
+                  {member.payments.map((payment) => <div key={payment.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-3 py-2">
+                    <span className="text-sm">{fmtDate(payment.dateKey)}</span><span className="text-sm font-semibold">{inr(payment.amount)}</span>
+                    <button type="button" className="btn btn-ghost !min-h-[32px] !px-3 text-xs" onClick={() => setPaymentEditor({ team, member, payment })}><FiEdit2 />Edit amount</button>
+                  </div>)}
+                </div>
+              </td></tr>}
+            </Fragment>)}</tbody>
           </table>
         </div>}
       </section>
@@ -267,7 +289,7 @@ export default function GreaterRewards() {
     </div>
     {teamEditor !== false && <TeamForm key={teamEditor?.id || 'new'} initial={teamEditor || undefined} busy={busy} onClose={() => setTeamEditor(false)} onSave={saveTeam} />}
     {memberEditor && <MemberForm key={memberEditor.member?.id || `new-${memberEditor.team.id}`} initial={memberEditor.member} teamName={memberEditor.team.teamName} busy={busy} onClose={() => setMemberEditor(null)} onSave={saveMember} />}
-    {addingPayment && <PaymentForm memberName={addingPayment.member.name} busy={busy} onClose={() => setAddingPayment(null)} onSave={savePayment} />}
+    {paymentEditor && <PaymentForm memberName={paymentEditor.member.name} initial={paymentEditor.payment} busy={busy} onClose={() => setPaymentEditor(null)} onSave={savePayment} />}
     {teamToDelete && <Confirm title="Delete team?" text={`Delete ${teamToDelete.teamName}, all its members, and all their closure payment history? This cannot be undone.`} busy={busy} onNo={() => setTeamToDelete(null)} onYes={() => void removeTeam()} />}
     {memberToDelete && <Confirm title="Delete team member?" text={`Delete ${memberToDelete.member.name} from ${memberToDelete.team.teamName}, including their closure payment history? This cannot be undone.`} busy={busy} onNo={() => setMemberToDelete(null)} onYes={() => void removeMember()} />}
   </div>;

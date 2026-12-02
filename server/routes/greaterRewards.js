@@ -65,7 +65,7 @@ function safeTeam(team, from, to) {
       targetForPeriod: memberTargetForPeriod,
       archived,
       performance: memberTargetForPeriod ? Math.min(archived / memberTargetForPeriod * 100, 100) : null,
-      payments: payments.map((payment) => ({ amount: payment.amount, dateKey: payment.dateKey, createdAt: payment.createdAt })),
+      payments: payments.map((payment) => ({ id: String(payment._id), amount: payment.amount, dateKey: payment.dateKey, createdAt: payment.createdAt })),
     };
   });
   const weeklyArchived = members.reduce((total, member) => total + member.weeklyArchived, 0);
@@ -169,6 +169,26 @@ r.post('/:id/members/:memberId/payments', wrap(async (req, res) => {
   await team.save();
   audit(req, 'greater_rewards_payment_add', String(team._id), { memberId: String(member._id), dateKey, amount: input.amount });
   res.status(201).json({ ok: true, team: safeTeam(team, null, null) });
+}));
+
+r.put('/:id/members/:memberId/payments/:paymentId', wrap(async (req, res) => {
+  const input = paymentInput.parse(req.body);
+  const team = await findTeam(req, req.params.id);
+  const member = team.members.id(idParam(req.params.memberId));
+  if (!member) throw new HttpError(404, 'Member not found');
+  const payment = member.payments.id(idParam(req.params.paymentId));
+  if (!payment) throw new HttpError(404, 'Payment not found');
+  const previousAmount = payment.amount;
+  payment.amount = input.amount;
+  await team.save();
+  audit(req, 'greater_rewards_payment_update', String(team._id), {
+    memberId: String(member._id),
+    paymentId: String(payment._id),
+    dateKey: payment.dateKey,
+    previousAmount,
+    amount: input.amount,
+  });
+  res.json({ ok: true, team: safeTeam(team, null, null) });
 }));
 
 export default r;
