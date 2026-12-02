@@ -10,7 +10,10 @@ import { useSearchParams } from 'react-router-dom';
 
 type LeadStatus = 'Cold' | 'Warm' | 'Hot';
 type EmployeeLead = {
-  clientName: string;
+  clientName?: string;
+  client?: { name?: string; companyName?: string };
+  name?: string;
+  company?: string;
   assignedTo: string;
   leadStatus: LeadStatus;
   paymentStatus: string;
@@ -109,9 +112,9 @@ function AssigneeDetails({ assignee, leads, range, onRangeChange, onClose, onSav
             return (
               <tr key={key}>
                 <td className="td font-semibold">{lead.employeeName}<span className="block text-xs text-slate-500">{lead.employeeCode}</span></td>
-                <td className="td"><input form={`assigned-lead-${key}`} aria-label={`Client name for ${lead.companyName || lead.assignedTo}`} maxLength={100} className="input min-w-40" value={clientNames[key] ?? lead.clientName ?? ''} onChange={(event) => setClientNames((current) => ({ ...current, [key]: event.target.value }))} placeholder="Client name" /></td>
+                <td className="td"><div className="min-w-44"><input form={`assigned-lead-${key}`} aria-label={`Client name for ${lead.companyName || lead.assignedTo}`} maxLength={100} className="input" value={clientNames[key] ?? lead.clientName ?? ''} onChange={(event) => setClientNames((current) => ({ ...current, [key]: event.target.value }))} placeholder="Name not saved — enter here" />{!lead.clientName && <span className="mt-1 block text-[11px] text-amber-700">Older record: client name was not collected.</span>}</div></td>
                 <td className="td">{lead.phone || '—'}</td>
-                <td className="td font-semibold">{lead.companyName || '—'}</td>
+                <td className="td min-w-52 whitespace-normal font-semibold">{lead.companyName || 'Company name not saved'}</td>
                 <td className="td">{fmtDate(lead.dateKey)}<span className="block text-xs text-slate-500">{new Date(lead.createdAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}</span></td>
                 <td className="td"><form id={`assigned-lead-${key}`} onSubmit={(event) => void submit(event, lead, key)}>
                   <select aria-label={`Status for ${lead.companyName || lead.assignedTo}`} className="input min-w-24" value={statuses[key] || lead.leadStatus} onChange={(event) => setStatuses((current) => ({ ...current, [key]: event.target.value as LeadStatus }))}>
@@ -168,6 +171,8 @@ export default function AssignedLeads() {
   const { data, loading, error, reload } = useFetch<{ items: EmployeeLeadUpdate[] }>(validRange ? '/lead-updates/admin' : null, range);
   const leads = useMemo(() => (validRange ? data?.items || [] : []).flatMap((update) => update.leads.map((lead, leadIndex): LeadRow => ({
     ...lead,
+    clientName: lead.clientName || lead.client?.name || lead.name || '',
+    companyName: lead.companyName || lead.client?.companyName || lead.company || '',
     updateId: update.id,
     leadIndex,
     employeeName: update.employeeName,
