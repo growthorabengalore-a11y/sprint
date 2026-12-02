@@ -214,7 +214,7 @@ export default function EmployeeLeadUpdates() {
   ].join(' ').toLocaleLowerCase().includes(query));
   const recipientRows = useMemo(() => allRows.flatMap(({ update, lead }) => (
     selectedRecipient && lead.assignedTo.trim() === selectedRecipient
-      ? [{ name: lead.assignedTo, companyName: lead.companyName, phone: lead.phone, createdAt: update.createdAt }]
+      ? [{ name: update.employeeName, companyName: lead.companyName, phone: lead.phone, createdAt: update.createdAt }]
       : []
   )), [allRows, selectedRecipient]);
 
