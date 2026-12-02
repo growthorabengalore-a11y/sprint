@@ -7,6 +7,7 @@ import { useFetch } from '../../components/useFetch';
 import { fmtDate } from '../../utils/format';
 import { downloadPng } from '../../utils/exportPng';
 import EmployeeLeadUpdatesPng, { EmployeeLeadUpdatesReportRow } from '../../reports/EmployeeLeadUpdatesPng';
+import EmployeeLeadRecipientPng from '../../reports/EmployeeLeadRecipientPng';
 
 type Document = { id: string; name: string; mimeType: string; url: string };
 type Lead = {
@@ -166,12 +167,15 @@ export default function EmployeeLeadUpdates() {
   const today = todayKey();
   const [range, setRange] = useState<DateRange>({ from: today, to: today });
   const [search, setSearch] = useState('');
+  const [selectedRecipient, setSelectedRecipient] = useState('');
   const [selectedLead, setSelectedLead] = useState<LeadRow | null>(null);
-  const [exporting, setExporting] = useState<'png' | 'pdf' | 'excel' | 'missed-png' | null>(null);
+  const [exporting, setExporting] = useState<'png' | 'pdf' | 'excel' | 'missed-png' | 'recipient-png' | null>(null);
   const reportRef = useRef<HTMLDivElement>(null);
+  const recipientReportRef = useRef<HTMLDivElement>(null);
   const missedReportRef = useRef<HTMLDivElement>(null);
   const validRange = !!range.from && !!range.to && range.from <= range.to;
   const { data, loading, error, reload } = useFetch<{ items: LeadUpdate[] }>(validRange ? '/lead-updates/admin' : null, range);
+  const recipients = useFetch<{ items: string[] }>('/lead-updates/admin/recipients');
   const missingReport = useFetch<MissingLeadsReport>(validRange ? '/lead-updates/admin/missing' : null, range);
   const missingReportMatchesRange = missingReport.data?.from === range.from && missingReport.data?.to === range.to;
   const exportMissedLeadsPng = async () => {
@@ -208,12 +212,28 @@ export default function EmployeeLeadUpdates() {
     update.employeeName, update.employeeCode, lead.phone, lead.companyName, lead.email, lead.scopeOfWork,
     lead.paidUpCapital, lead.requirement, lead.assignedTo, lead.remarks,
   ].join(' ').toLocaleLowerCase().includes(query));
+  const recipientRows = useMemo(() => allRows.flatMap(({ update, lead }) => (
+    selectedRecipient && lead.assignedTo.trim() === selectedRecipient
+      ? [{ name: lead.assignedTo, companyName: lead.companyName, phone: lead.phone, createdAt: update.createdAt }]
+      : []
+  )), [allRows, selectedRecipient]);
 
   const exportPng = async () => {
     if (!reportRef.current || !validRange || !allRows.length) return;
     setExporting('png');
     try {
       await downloadPng(reportRef.current, `Employee-Leads-${range.from}-to-${range.to}.png`);
+    } catch (exportError) {
+      toast(errMsg(exportError), 'err');
+    } finally {
+      setExporting(null);
+    }
+  };
+  const exportRecipientPng = async () => {
+    if (!recipientReportRef.current || !selectedRecipient || !validRange || !recipientRows.length) return;
+    setExporting('recipient-png');
+    try {
+      await downloadPng(recipientReportRef.current, `Employee-Leads-${selectedRecipient}-${range.from}-to-${range.to}.png`);
     } catch (exportError) {
       toast(errMsg(exportError), 'err');
     } finally {
@@ -290,6 +310,20 @@ export default function EmployeeLeadUpdates() {
         {range.from && range.to && range.from > range.to && <p className="text-sm text-red-600 sm:col-span-4">From date must be on or before To date.</p>}
         <p className="text-xs text-slate-500 sm:col-span-4">REPORT RANGE: {fmtDate(range.from)} – {fmtDate(range.to)} · {allRows.length} LEADS FROM {groups.length} EMPLOYEES</p>
       </section>
+      <section className="card grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+        <div>
+          <label className="label" htmlFor="employee-lead-recipient">Leads shared to</label>
+          <select id="employee-lead-recipient" className="input" value={selectedRecipient} onChange={(event) => setSelectedRecipient(event.target.value)} disabled={recipients.loading || !!recipients.error}>
+            <option value="">{recipients.loading ? 'Loading names…' : 'Select a name'}</option>
+            {recipients.data?.items.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+          {recipients.error && <div className="mt-2"><ErrorBox text={recipients.error} onRetry={recipients.reload} /></div>}
+          <p className="mt-1 text-xs text-slate-500">The report uses the From and To dates above and includes {recipientRows.length} matching lead{recipientRows.length === 1 ? '' : 's'}.</p>
+        </div>
+        <button type="button" className="btn btn-primary" disabled={!validRange || loading || !!error || recipients.loading || !selectedRecipient || !recipientRows.length || exporting !== null} onClick={() => void exportRecipientPng()}>
+          <FiDownload />{exporting === 'recipient-png' ? 'Preparing…' : 'Download PNG report'}
+        </button>
+      </section>
       <section className="card p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -339,6 +373,7 @@ export default function EmployeeLeadUpdates() {
       </section>
       <div className="pointer-events-none fixed -left-[12000px] top-0" aria-hidden="true">
         <EmployeeLeadUpdatesPng ref={reportRef} from={range.from} to={range.to} items={items} />
+        {selectedRecipient && <EmployeeLeadRecipientPng ref={recipientReportRef} name={selectedRecipient} from={range.from} to={range.to} rows={recipientRows} />}
       </div>
       {selectedLead && <LeadDetails row={selectedLead} onClose={() => setSelectedLead(null)} />}
     </div>

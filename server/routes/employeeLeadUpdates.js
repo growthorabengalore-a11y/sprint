@@ -406,6 +406,21 @@ r.get('/admin/missing', requireAdminPage('leads'), wrap(async (req, res) => {
   res.json({ ok: true, from, to, days });
 }));
 
+r.get('/admin/recipients', requireAdminPage('leads'), wrap(async (req, res) => {
+  const scopedEmployees = await User.find(employeeScope(req)).distinct('_id');
+  const query = { employee: { $in: scopedEmployees } };
+  const [leadRecipients, legacyRecipients] = await Promise.all([
+    EmployeeLeadUpdate.distinct('leads.assignedTo', query),
+    EmployeeLeadUpdate.distinct('assignedTo', query),
+  ]);
+  const items = [...new Set([...leadRecipients, ...legacyRecipients]
+    .filter((name) => typeof name === 'string')
+    .map((name) => name.trim())
+    .filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  res.json({ ok: true, items });
+}));
+
 r.get('/admin', requireAdminPage('leads'), wrap(async (req, res) => {
   const scopedEmployees = await User.find(employeeScope(req)).distinct('_id');
   const query = { employee: { $in: scopedEmployees } };
