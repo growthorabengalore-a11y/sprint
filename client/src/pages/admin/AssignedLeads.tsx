@@ -42,6 +42,7 @@ type LeadRow = EmployeeLead & {
   createdAt: string;
 };
 type DateRange = { from: string; to: string };
+const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 function AssigneeDetails({ assignee, leads, range, onRangeChange, onClose, onSave }: {
   assignee: string;
@@ -259,6 +260,13 @@ export default function AssignedLeads() {
         <div><div className="flex items-center gap-2"><FiUsers className="text-crimson-600" size={22} /><h1 className="text-2xl font-extrabold">Leads by assignee</h1></div><p className="mt-1 text-sm text-slate-500">Review employee-submitted leads grouped by the person they were assigned to.</p></div>
         <div className="flex gap-2"><button type="button" className="btn btn-ghost" disabled={loading} onClick={() => void reload()}><FiRefreshCw />Refresh</button><button type="button" className="btn btn-primary" disabled={!leads.length || !validRange} onClick={downloadReport}><FiDownload />Download report</button></div>
       </div>
+      <section className="card grid gap-3 p-4 sm:grid-cols-2">
+        <div><label className="label" htmlFor="assigned-leads-from">From date</label><input id="assigned-leads-from" type="date" max={todayKey()} className="input" value={range.from} onChange={(event) => setRange((current) => ({ ...current, from: event.target.value }))} /></div>
+        <div><label className="label" htmlFor="assigned-leads-to">To date</label><input id="assigned-leads-to" type="date" min={range.from || undefined} max={todayKey()} className="input" value={range.to} onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))} /></div>
+        {range.from && range.to && range.from > range.to
+          ? <p className="text-sm text-red-600 sm:col-span-2">From date must be on or before To date.</p>
+          : <p className="text-xs text-slate-500 sm:col-span-2">Showing assigned leads for {range.from ? fmtDate(range.from) : 'all dates'} to {range.to ? fmtDate(range.to) : 'today'}.</p>}
+      </section>
       <section className="card overflow-hidden">
         <div className="border-b border-slate-100 px-4 py-3"><h2 className="font-bold">Leads shared to</h2><p className="text-xs text-slate-500">Select a person to view and manage their assigned leads.</p></div>
         {error ? <div className="p-4"><ErrorBox text={error} onRetry={reload} /></div> : loading && !data ? <div className="p-4"><Skeleton className="h-20 w-full" /></div> : !groups.length ? <Empty text="No employee leads found for this date range." /> : <div className="divide-y divide-slate-100">
