@@ -25,6 +25,7 @@ test('new lead submissions allow an empty payment status and give stored documen
     dateKey: '2026-11-24',
     leadCount: 1,
     leads: [{
+      clientName: 'Example Client',
       phone: '9876543210',
       companyName: 'Example Company',
       companyNameNormalized: 'example company',
@@ -41,6 +42,7 @@ test('new lead submissions allow an empty payment status and give stored documen
   });
 
   assert.equal(submission.validateSync(), undefined);
+  assert.equal(submission.leads[0].clientName, 'Example Client');
   assert.equal(submission.leads[0].documents.length, 0);
 
   submission.leads[0].documents.push({

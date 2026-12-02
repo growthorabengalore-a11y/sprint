@@ -40,6 +40,7 @@ const normalizedCompanyName = (value) => value.trim().replace(/\s+/g, ' ').toLow
 const validDate = (value) => isValidDateKey(value)
   && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
 const employeeLeadSchema = z.object({
+  clientName: z.string().trim().max(100).default(''),
   phone: z.string().trim().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit mobile number'),
   companyName: z.string().trim().min(1).max(150),
   email: z.string().trim().email().max(200),
@@ -93,6 +94,7 @@ function safeUpdate(update, employee, editableUntil = null) {
     leadCount: update.leadCount || leads.length,
     editableUntil,
     leads: leads.map((lead) => ({
+      clientName: lead.clientName || '',
       assignedTo: lead.assignedTo,
       leadStatus: lead.leadStatus,
       paymentStatus: lead.paymentStatus,

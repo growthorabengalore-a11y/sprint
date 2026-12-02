@@ -11,6 +11,7 @@ import EmployeeLeadRecipientPng from '../../reports/EmployeeLeadRecipientPng';
 
 type Document = { id: string; name: string; mimeType: string; url: string };
 type Lead = {
+  clientName: string;
   phone: string;
   companyName: string;
   email: string;

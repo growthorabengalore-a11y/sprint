@@ -8,6 +8,7 @@ export type EmployeeLeadUpdatesReportRow = {
   dateKey: string;
   leadCount: number;
   leads: {
+    clientName: string;
     phone: string;
     companyName: string;
     email: string;
@@ -66,11 +67,12 @@ const EmployeeLeadUpdatesPng = forwardRef<HTMLDivElement, {
           </div>
           <table style={{ width: '100%', marginTop: 4, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
             <thead><tr style={{ background: '#f8fafc' }}>
-              {['DATE', 'LEADS SHARED BY', 'PHONE', 'COMPANY', 'EMAIL', 'SCOPE OF WORK', 'PAID-UP CAPITAL', 'REQUIREMENT', 'LEADS SHARED TO', 'REMARKS', 'DOCUMENTS'].map((heading) => <th key={heading} style={cell}>{heading}</th>)}
+              {['DATE', 'LEADS SHARED BY', 'CLIENT NAME', 'PHONE', 'COMPANY', 'EMAIL', 'SCOPE OF WORK', 'PAID-UP CAPITAL', 'REQUIREMENT', 'LEADS SHARED TO', 'REMARKS', 'DOCUMENTS'].map((heading) => <th key={heading} style={cell}>{heading}</th>)}
             </tr></thead>
             <tbody>{employee.leads.map(({ item, lead }, index) => <tr key={`${item.id}-${index}`}>
               <td style={cell}>{upper(fmtDate(item.dateKey))}</td>
               <td style={cell}>{upper(employee.name)}</td>
+              <td style={cell}>{upper(lead.clientName)}</td>
               <td style={cell}>{upper(lead.phone)}</td>
               <td style={cell}>{upper(lead.companyName)}</td>
               <td style={cell}>{upper(lead.email)}</td>

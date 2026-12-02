@@ -10,6 +10,7 @@ import { fmtDate } from '../../utils/format';
 
 type Document = { id: string; name: string; mimeType: string; url: string };
 type LeadDetail = {
+  clientName: string;
   phone: string;
   companyName: string;
   email: string;
@@ -59,6 +60,7 @@ function LeadForm({ employeeName, initial, busy, onClose, onSubmit }: {
 }) {
   const initialLead = initial?.leads[0];
   const [dateKey, setDateKey] = useState(initial?.dateKey || todayKey());
+  const [clientName, setClientName] = useState(initialLead?.clientName || '');
   const [phone, setPhone] = useState(initialLead?.phone || '');
   const [companyName, setCompanyName] = useState(initialLead?.companyName || '');
   const [email, setEmail] = useState(initialLead?.email || '');
@@ -128,6 +130,7 @@ function LeadForm({ employeeName, initial, busy, onClose, onSubmit }: {
     void onSubmit({
       dateKey,
       lead: {
+        clientName: clientName.trim(),
         phone: phone.trim(),
         companyName: companyName.trim(),
         email: email.trim(),
@@ -146,6 +149,7 @@ function LeadForm({ employeeName, initial, busy, onClose, onSubmit }: {
       <div className="grid gap-3 sm:grid-cols-2">
         <div><label className="label" htmlFor="lead-shared-by">Leads Shared By</label><input id="lead-shared-by" className="input bg-slate-50" value={employeeName} readOnly /></div>
         <div><label className="label" htmlFor="lead-date">Date</label><input id="lead-date" type="date" max={todayKey()} required className="input" value={dateKey} onChange={(event) => setDateKey(event.target.value)} /></div>
+        <div><label className="label" htmlFor="lead-client-name">Client name</label><input id="lead-client-name" required maxLength={100} className="input" value={clientName} onChange={(event) => setClientName(event.target.value)} /></div>
         <div><label className="label" htmlFor="lead-phone">Client phone number</label><input id="lead-phone" type="tel" inputMode="numeric" pattern="[6-9][0-9]{9}" required maxLength={10} className="input" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="10-digit mobile number" /></div>
         <div>
           <label className="label" htmlFor="lead-company">Company name</label>
@@ -292,7 +296,7 @@ export default function LeadUpdates() {
               </div>
               <dl className="mt-3 grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
                 {[
-                  ['Client phone', lead.phone], ['Client email', lead.email], ['Paid-up capital', lead.paidUpCapital],
+                  ['Client name', lead.clientName], ['Client phone', lead.phone], ['Client email', lead.email], ['Paid-up capital', lead.paidUpCapital],
                   ['Scope of work', lead.scopeOfWork], ['Requirement', lead.requirement], ['Leads shared to', lead.assignedTo], ['Remarks', lead.remarks],
                 ].map(([label, value]) => <div key={label}><dt className="text-xs font-semibold text-slate-500">{label}</dt><dd className="whitespace-pre-wrap break-words">{value || '—'}</dd></div>)}
               </dl>

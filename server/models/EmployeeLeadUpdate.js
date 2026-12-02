@@ -8,6 +8,7 @@ const documentSchema = new mongoose.Schema({
 });
 
 const leadSchema = new mongoose.Schema({
+  clientName: { type: String, trim: true, maxlength: 100, default: '' },
   phone: { type: String, trim: true, maxlength: 30 },
   companyName: { type: String, trim: true, maxlength: 150 },
   companyNameNormalized: { type: String, trim: true, lowercase: true, maxlength: 150 },
