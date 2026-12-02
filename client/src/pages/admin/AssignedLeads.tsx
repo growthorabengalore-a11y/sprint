@@ -1,4 +1,4 @@
-import { FormEvent, forwardRef, useMemo, useRef, useState } from 'react';
+import { FormEvent, Fragment, forwardRef, useMemo, useRef, useState } from 'react';
 import { FiDownload, FiRefreshCw, FiUsers, FiX } from 'react-icons/fi';
 import * as XLSX from 'xlsx';
 import { api, errMsg } from '../../api';
@@ -182,10 +182,6 @@ export default function AssignedLeads() {
     });
     return [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [leads]);
-  const selectedGroup = selectedAssignee
-    ? groups.find((group) => group.name.toLocaleLowerCase() === selectedAssignee.toLocaleLowerCase()) || { name: selectedAssignee, leads: [] }
-    : null;
-
   const saveRemarks = async (lead: LeadRow, leadStatus: LeadStatus, leaderRemarks: string) => {
     try {
       await api.put(`/lead-updates/admin/${lead.updateId}/remarks`, { leadIndex: lead.leadIndex, leadStatus, leaderRemarks: leaderRemarks.trim() });
@@ -238,14 +234,25 @@ export default function AssignedLeads() {
         {error ? <div className="p-4"><ErrorBox text={error} onRetry={reload} /></div> : loading && !data ? <div className="p-4"><Skeleton className="h-20 w-full" /></div> : !groups.length ? <Empty text="No employee leads found for this date range." /> : <div className="divide-y divide-slate-100">
           {groups.map((group) => {
             const count = group.leads.reduce((total, lead) => total + lead.leadCount, 0);
-            return <button key={group.name.toLocaleLowerCase()} type="button" className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-slate-50" onClick={() => setSelectedAssignee(group.name)}>
-              <span><span className="block font-bold text-crimson-700">{group.name} Leads</span><span className="mt-0.5 block text-sm text-slate-500">{group.leads.length} employee {group.leads.length === 1 ? 'submission' : 'submissions'}</span></span>
-              <span className="rounded-full bg-crimson-50 px-3 py-1 text-sm font-bold text-crimson-700">{count} {count === 1 ? 'lead' : 'leads'}</span>
-            </button>;
+            const isSelected = group.name.toLocaleLowerCase() === selectedAssignee?.toLocaleLowerCase();
+            return <Fragment key={group.name.toLocaleLowerCase()}>
+              <button
+                type="button"
+                aria-expanded={isSelected}
+                aria-controls={isSelected ? 'assigned-lead-details' : undefined}
+                className={`flex w-full items-center justify-between gap-3 p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson-600 ${isSelected ? 'bg-crimson-50' : 'hover:bg-slate-50'}`}
+                onClick={() => setSelectedAssignee(isSelected ? null : group.name)}
+              >
+                <span><span className="block font-bold text-crimson-700">{group.name} Leads</span><span className="mt-0.5 block text-sm text-slate-500">{group.leads.length} employee {group.leads.length === 1 ? 'submission' : 'submissions'} · Click to {isSelected ? 'close' : 'view records'}</span></span>
+                <span className="rounded-full bg-crimson-50 px-3 py-1 text-sm font-bold text-crimson-700">{count} {count === 1 ? 'lead' : 'leads'}</span>
+              </button>
+              {isSelected && <div id="assigned-lead-details" className="border-t border-slate-100 p-3 sm:p-4">
+                <AssigneeDetails assignee={group.name} leads={group.leads} range={range} onRangeChange={setRange} onClose={() => setSelectedAssignee(null)} onSave={saveRemarks} />
+              </div>}
+            </Fragment>;
           })}
         </div>}
       </section>
-      {selectedGroup && <AssigneeDetails assignee={selectedGroup.name} leads={selectedGroup.leads} range={range} onRangeChange={setRange} onClose={() => setSelectedAssignee(null)} onSave={saveRemarks} />}
     </div>
   );
 }
