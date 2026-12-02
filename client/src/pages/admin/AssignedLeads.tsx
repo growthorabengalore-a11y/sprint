@@ -6,6 +6,7 @@ import { Empty, ErrorBox, Skeleton, toast } from '../../components/ui';
 import { useFetch } from '../../components/useFetch';
 import { downloadPng } from '../../utils/exportPng';
 import { fmtDate, nowStamp } from '../../utils/format';
+import { useSearchParams } from 'react-router-dom';
 
 type LeadStatus = 'Cold' | 'Warm' | 'Hot';
 type EmployeeLead = {
@@ -45,10 +46,13 @@ function AssigneeDetails({ assignee, leads, range, onRangeChange, onClose, onSav
   range: DateRange;
   onRangeChange: (range: DateRange) => void;
   onClose: () => void;
-  onSave: (lead: LeadRow, leadStatus: LeadStatus, remarks: string) => Promise<void>;
+  onSave: (lead: LeadRow, leadStatus: LeadStatus, remarks: string, clientName: string) => Promise<void>;
 }) {
   const [remarks, setRemarks] = useState<Record<string, string>>(() => Object.fromEntries(
     leads.map((lead) => [`${lead.updateId}:${lead.leadIndex}`, lead.leaderRemarks || '']),
+  ));
+  const [clientNames, setClientNames] = useState<Record<string, string>>(() => Object.fromEntries(
+    leads.map((lead) => [`${lead.updateId}:${lead.leadIndex}`, lead.clientName || '']),
   ));
   const [statuses, setStatuses] = useState<Record<string, LeadStatus>>(() => Object.fromEntries(
     leads.map((lead) => [`${lead.updateId}:${lead.leadIndex}`, lead.leadStatus]),
@@ -62,7 +66,7 @@ function AssigneeDetails({ assignee, leads, range, onRangeChange, onClose, onSav
     event.preventDefault();
     setSaving(key);
     try {
-      await onSave(lead, statuses[key] || lead.leadStatus, remarks[key] || '');
+      await onSave(lead, statuses[key] || lead.leadStatus, remarks[key] || '', clientNames[key] || '');
     } finally {
       setSaving(null);
     }
@@ -105,7 +109,7 @@ function AssigneeDetails({ assignee, leads, range, onRangeChange, onClose, onSav
             return (
               <tr key={key}>
                 <td className="td font-semibold">{lead.employeeName}<span className="block text-xs text-slate-500">{lead.employeeCode}</span></td>
-                <td className="td">{lead.clientName || '—'}</td>
+                <td className="td"><input form={`assigned-lead-${key}`} aria-label={`Client name for ${lead.companyName || lead.assignedTo}`} maxLength={100} className="input min-w-40" value={clientNames[key] ?? lead.clientName ?? ''} onChange={(event) => setClientNames((current) => ({ ...current, [key]: event.target.value }))} placeholder="Client name" /></td>
                 <td className="td">{lead.phone || '—'}</td>
                 <td className="td font-semibold">{lead.companyName || '—'}</td>
                 <td className="td">{fmtDate(lead.dateKey)}<span className="block text-xs text-slate-500">{new Date(lead.createdAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}</span></td>
@@ -157,8 +161,9 @@ const AssignedLeadsPng = forwardRef<HTMLDivElement, { assignee: string; range: D
 });
 
 export default function AssignedLeads() {
-  const [range, setRange] = useState<DateRange>({ from: '', to: '' });
-  const [selectedAssignee, setSelectedAssignee] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const [range, setRange] = useState<DateRange>(() => ({ from: searchParams.get('from') || '', to: searchParams.get('to') || '' }));
+  const [selectedAssignee, setSelectedAssignee] = useState<string | null>(() => searchParams.get('assignee'));
   const validRange = !range.from || !range.to || range.from <= range.to;
   const { data, loading, error, reload } = useFetch<{ items: EmployeeLeadUpdate[] }>(validRange ? '/lead-updates/admin' : null, range);
   const leads = useMemo(() => (validRange ? data?.items || [] : []).flatMap((update) => update.leads.map((lead, leadIndex): LeadRow => ({
@@ -182,14 +187,20 @@ export default function AssignedLeads() {
     });
     return [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [leads]);
-  const saveRemarks = async (lead: LeadRow, leadStatus: LeadStatus, leaderRemarks: string) => {
+  const saveRemarks = async (lead: LeadRow, leadStatus: LeadStatus, leaderRemarks: string, clientName: string) => {
     try {
-      await api.put(`/lead-updates/admin/${lead.updateId}/remarks`, { leadIndex: lead.leadIndex, leadStatus, leaderRemarks: leaderRemarks.trim() });
-      toast('Lead status and remark saved.');
+      await api.put(`/lead-updates/admin/${lead.updateId}/remarks`, { leadIndex: lead.leadIndex, leadStatus, leaderRemarks: leaderRemarks.trim(), clientName: clientName.trim() });
+      toast('Client name, status, and admin remark saved.');
       await reload();
     } catch (requestError) {
       toast(errMsg(requestError), 'err');
     }
+  };
+  const openAssigneeReport = (assignee: string) => {
+    const params = new URLSearchParams({ assignee });
+    if (range.from) params.set('from', range.from);
+    if (range.to) params.set('to', range.to);
+    window.open(`${window.location.origin}/admin/leads?${params.toString()}`, '_blank', 'noopener,noreferrer');
   };
 
   const downloadReport = () => {
@@ -241,7 +252,7 @@ export default function AssignedLeads() {
                 aria-expanded={isSelected}
                 aria-controls={isSelected ? 'assigned-lead-details' : undefined}
                 className={`flex w-full items-center justify-between gap-3 p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson-600 ${isSelected ? 'bg-crimson-50' : 'hover:bg-slate-50'}`}
-                onClick={() => setSelectedAssignee(isSelected ? null : group.name)}
+                onClick={() => openAssigneeReport(group.name)}
               >
                 <span><span className="block font-bold text-crimson-700">{group.name} Leads</span><span className="mt-0.5 block text-sm text-slate-500">{group.leads.length} employee {group.leads.length === 1 ? 'submission' : 'submissions'} · Click to {isSelected ? 'close' : 'view records'}</span></span>
                 <span className="rounded-full bg-crimson-50 px-3 py-1 text-sm font-bold text-crimson-700">{count} {count === 1 ? 'lead' : 'leads'}</span>

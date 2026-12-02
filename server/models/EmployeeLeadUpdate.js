@@ -30,6 +30,7 @@ const schema = new mongoose.Schema({
   leadCount: { type: Number, required: true, min: 1, max: 100000 },
   leads: { type: [leadSchema], default: undefined },
   assignedTo: { type: String, trim: true, maxlength: 100 },
+  clientName: { type: String, trim: true, maxlength: 100, default: '' },
   leadStatus: { type: String, enum: ['Cold', 'Warm', 'Hot'] },
   paymentStatus: { type: String, trim: true, maxlength: 500 },
   leaderRemarks: { type: String, trim: true, maxlength: 500, default: '' },

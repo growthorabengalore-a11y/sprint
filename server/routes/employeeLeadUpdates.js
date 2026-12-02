@@ -73,13 +73,15 @@ const leaderRemarksInput = z.object({
   leadIndex: z.number().int().min(0).max(99),
   leaderRemarks: z.string().trim().max(500),
   leadStatus: z.enum(['Cold', 'Warm', 'Hot']).optional(),
+  clientName: z.string().trim().max(100).optional(),
 }).strict();
 
 function safeUpdate(update, employee, editableUntil = null) {
   const leads = Array.isArray(update.leads) && update.leads.length
     ? update.leads
     : [{
-      assignedTo: update.assignedTo || '—',
+    clientName: update.clientName || '',
+    assignedTo: update.assignedTo || '—',
       leadStatus: update.leadStatus || 'Cold',
       paymentStatus: update.paymentStatus || '',
       leaderRemarks: update.leaderRemarks || '',
@@ -491,10 +493,12 @@ r.put('/admin/:id/remarks', requireAdminPage('leads'), wrap(async (req, res) => 
     if (input.leadIndex >= update.leads.length) throw new HttpError(400, 'Lead not found in this update');
     update.leads[input.leadIndex].leaderRemarks = input.leaderRemarks;
     if (input.leadStatus) update.leads[input.leadIndex].leadStatus = input.leadStatus;
+    if (input.clientName !== undefined) update.leads[input.leadIndex].clientName = input.clientName;
   } else {
     if (input.leadIndex !== 0) throw new HttpError(400, 'Lead not found in this update');
     update.leaderRemarks = input.leaderRemarks;
     if (input.leadStatus) update.leadStatus = input.leadStatus;
+    if (input.clientName !== undefined) update.clientName = input.clientName;
   }
   await update.save();
   audit(req, 'employee_lead_update_admin_status_remarks', String(update._id), {
