@@ -191,4 +191,23 @@ r.put('/:id/members/:memberId/payments/:paymentId', wrap(async (req, res) => {
   res.json({ ok: true, team: safeTeam(team, null, null) });
 }));
 
+r.delete('/:id/members/:memberId/payments/:paymentId', wrap(async (req, res) => {
+  const team = await findTeam(req, req.params.id);
+  const member = team.members.id(idParam(req.params.memberId));
+  if (!member) throw new HttpError(404, 'Member not found');
+  const payment = member.payments.id(idParam(req.params.paymentId));
+  if (!payment) throw new HttpError(404, 'Payment not found');
+  const paymentId = String(payment._id);
+  const { amount, dateKey } = payment;
+  payment.deleteOne();
+  await team.save();
+  audit(req, 'greater_rewards_payment_delete', String(team._id), {
+    memberId: String(member._id),
+    paymentId,
+    dateKey,
+    amount,
+  });
+  res.json({ ok: true, team: safeTeam(team, null, null) });
+}));
+
 export default r;

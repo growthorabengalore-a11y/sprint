@@ -128,6 +128,7 @@ export default function GreaterRewards() {
   const [teamToDelete, setTeamToDelete] = useState<Team | null>(null);
   const [memberToDelete, setMemberToDelete] = useState<{ team: Team; member: Member } | null>(null);
   const [paymentEditor, setPaymentEditor] = useState<{ team: Team; member: Member; payment?: Payment } | null>(null);
+  const [paymentToDelete, setPaymentToDelete] = useState<{ team: Team; member: Member; payment: Payment } | null>(null);
   const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [exportingId, setExportingId] = useState<string | null>(null);
@@ -216,6 +217,20 @@ export default function GreaterRewards() {
       setBusy(false);
     }
   };
+  const removePayment = async () => {
+    if (!paymentToDelete) return;
+    setBusy(true);
+    try {
+      await api.delete(`/greater-rewards/${paymentToDelete.team.id}/members/${paymentToDelete.member.id}/payments/${paymentToDelete.payment.id}`);
+      setPaymentToDelete(null);
+      toast('Closure payment deleted.');
+      await reload();
+    } catch (requestError) {
+      toast(errMsg(requestError), 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
   const exportReport = async (team: Team) => {
     const node = reportRefs.current[team.id];
     if (!node || !validRange) return;
@@ -273,9 +288,12 @@ export default function GreaterRewards() {
               {expandedMemberId === member.id && <tr><td className="td bg-slate-50" colSpan={8}>
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-slate-600">Payment history for the selected date range</p>
-                  {member.payments.map((payment) => <div key={payment.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-3 py-2">
-                    <span className="text-sm">{fmtDate(payment.dateKey)}</span><span className="text-sm font-semibold">{inr(payment.amount)}</span>
-                    <button type="button" className="btn btn-ghost !min-h-[32px] !px-3 text-xs" onClick={() => setPaymentEditor({ team, member, payment })}><FiEdit2 />Edit amount</button>
+                  {member.payments.map((payment) => <div key={payment.id} className="flex flex-wrap items-center gap-3 rounded border border-slate-200 bg-white px-3 py-2">
+                    <span className="min-w-24 text-sm">{fmtDate(payment.dateKey)}</span><span className="flex-1 text-sm font-semibold">{inr(payment.amount)}</span>
+                    <div className="flex gap-1">
+                      <button type="button" aria-label={`Edit payment ${fmtDate(payment.dateKey)}`} title="Edit payment amount" className="btn btn-ghost !min-h-[32px] !px-2 text-xs" onClick={() => setPaymentEditor({ team, member, payment })}><FiEdit2 /></button>
+                      <button type="button" aria-label={`Delete payment ${fmtDate(payment.dateKey)}`} title="Delete payment" className="btn btn-ghost !min-h-[32px] !px-2 text-xs text-red-600" onClick={() => setPaymentToDelete({ team, member, payment })}><FiTrash2 /></button>
+                    </div>
                   </div>)}
                 </div>
               </td></tr>}
@@ -292,5 +310,6 @@ export default function GreaterRewards() {
     {paymentEditor && <PaymentForm memberName={paymentEditor.member.name} initial={paymentEditor.payment} busy={busy} onClose={() => setPaymentEditor(null)} onSave={savePayment} />}
     {teamToDelete && <Confirm title="Delete team?" text={`Delete ${teamToDelete.teamName}, all its members, and all their closure payment history? This cannot be undone.`} busy={busy} onNo={() => setTeamToDelete(null)} onYes={() => void removeTeam()} />}
     {memberToDelete && <Confirm title="Delete team member?" text={`Delete ${memberToDelete.member.name} from ${memberToDelete.team.teamName}, including their closure payment history? This cannot be undone.`} busy={busy} onNo={() => setMemberToDelete(null)} onYes={() => void removeMember()} />}
+    {paymentToDelete && <Confirm title="Delete closure payment?" text={`Delete the ${inr(paymentToDelete.payment.amount)} payment recorded on ${fmtDate(paymentToDelete.payment.dateKey)} for ${paymentToDelete.member.name}? This cannot be undone.`} busy={busy} onNo={() => setPaymentToDelete(null)} onYes={() => void removePayment()} />}
   </div>;
 }
