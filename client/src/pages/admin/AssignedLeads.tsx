@@ -1,5 +1,5 @@
-import { FormEvent, Fragment, forwardRef, useMemo, useRef, useState } from 'react';
-import { FiDownload, FiRefreshCw, FiUsers, FiX } from 'react-icons/fi';
+import { FormEvent, forwardRef, useMemo, useRef, useState } from 'react';
+import { FiArrowLeft, FiDownload, FiRefreshCw, FiUsers } from 'react-icons/fi';
 import * as XLSX from 'xlsx';
 import { api, errMsg } from '../../api';
 import { Empty, ErrorBox, Skeleton, toast } from '../../components/ui';
@@ -87,7 +87,7 @@ function AssigneeDetails({ assignee, leads, range, onRangeChange, onClose, onSav
       <section className="card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
           <div><h2 className="font-bold">{assignee} Leads</h2><p className="text-sm text-slate-500">{leads.reduce((count, lead) => count + (lead.leadCount || 1), 0)} leads assigned to {assignee}</p></div>
-          <button type="button" aria-label="Close assignee report" title="Close report" className="btn btn-ghost !min-h-[36px] !px-3" onClick={onClose}><FiX /></button>
+          <button type="button" className="btn btn-ghost !min-h-[36px] !px-3" onClick={onClose}><FiArrowLeft />Back to all names</button>
         </div>
         <div className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -187,6 +187,9 @@ export default function AssignedLeads() {
     });
     return [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [leads]);
+  const selectedGroup = selectedAssignee
+    ? groups.find((group) => group.name.toLocaleLowerCase() === selectedAssignee.toLocaleLowerCase())
+    : undefined;
   const saveRemarks = async (lead: LeadRow, leadStatus: LeadStatus, leaderRemarks: string, clientName: string) => {
     try {
       await api.put(`/lead-updates/admin/${lead.updateId}/remarks`, { leadIndex: lead.leadIndex, leadStatus, leaderRemarks: leaderRemarks.trim(), clientName: clientName.trim() });
@@ -196,13 +199,6 @@ export default function AssignedLeads() {
       toast(errMsg(requestError), 'err');
     }
   };
-  const openAssigneeReport = (assignee: string) => {
-    const params = new URLSearchParams({ assignee });
-    if (range.from) params.set('from', range.from);
-    if (range.to) params.set('to', range.to);
-    window.open(`${window.location.origin}/admin/leads?${params.toString()}`, '_blank', 'noopener,noreferrer');
-  };
-
   const downloadReport = () => {
     try {
       const rows = leads.map((lead) => ({
@@ -234,6 +230,24 @@ export default function AssignedLeads() {
 
   if (loading && !data) return <Skeleton className="h-40 w-full" />;
 
+  if (selectedAssignee) {
+    return <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h1 className="text-2xl font-extrabold">{selectedAssignee} · Assigned Leads</h1><p className="text-sm text-slate-500">Review client details, update lead status, and add an admin remark.</p></div>
+        <button type="button" className="btn btn-ghost" disabled={loading} onClick={() => void reload()}><FiRefreshCw />Refresh</button>
+      </div>
+      {error && <ErrorBox text={error} onRetry={reload} />}
+      <AssigneeDetails
+        assignee={selectedGroup?.name || selectedAssignee}
+        leads={selectedGroup?.leads || []}
+        range={range}
+        onRangeChange={setRange}
+        onClose={() => setSelectedAssignee(null)}
+        onSave={saveRemarks}
+      />
+    </div>;
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -245,22 +259,10 @@ export default function AssignedLeads() {
         {error ? <div className="p-4"><ErrorBox text={error} onRetry={reload} /></div> : loading && !data ? <div className="p-4"><Skeleton className="h-20 w-full" /></div> : !groups.length ? <Empty text="No employee leads found for this date range." /> : <div className="divide-y divide-slate-100">
           {groups.map((group) => {
             const count = group.leads.reduce((total, lead) => total + lead.leadCount, 0);
-            const isSelected = group.name.toLocaleLowerCase() === selectedAssignee?.toLocaleLowerCase();
-            return <Fragment key={group.name.toLocaleLowerCase()}>
-              <button
-                type="button"
-                aria-expanded={isSelected}
-                aria-controls={isSelected ? 'assigned-lead-details' : undefined}
-                className={`flex w-full items-center justify-between gap-3 p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson-600 ${isSelected ? 'bg-crimson-50' : 'hover:bg-slate-50'}`}
-                onClick={() => openAssigneeReport(group.name)}
-              >
-                <span><span className="block font-bold text-crimson-700">{group.name} Leads</span><span className="mt-0.5 block text-sm text-slate-500">{group.leads.length} employee {group.leads.length === 1 ? 'submission' : 'submissions'} · Click to {isSelected ? 'close' : 'view records'}</span></span>
-                <span className="rounded-full bg-crimson-50 px-3 py-1 text-sm font-bold text-crimson-700">{count} {count === 1 ? 'lead' : 'leads'}</span>
-              </button>
-              {isSelected && <div id="assigned-lead-details" className="border-t border-slate-100 p-3 sm:p-4">
-                <AssigneeDetails assignee={group.name} leads={group.leads} range={range} onRangeChange={setRange} onClose={() => setSelectedAssignee(null)} onSave={saveRemarks} />
-              </div>}
-            </Fragment>;
+            return <button key={group.name.toLocaleLowerCase()} type="button" className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-crimson-600" onClick={() => setSelectedAssignee(group.name)}>
+              <span><span className="block font-bold text-crimson-700">{group.name} Leads</span><span className="mt-0.5 block text-sm text-slate-500">{group.leads.length} employee {group.leads.length === 1 ? 'submission' : 'submissions'} · Click to view records</span></span>
+              <span className="rounded-full bg-crimson-50 px-3 py-1 text-sm font-bold text-crimson-700">{count} {count === 1 ? 'lead' : 'leads'}</span>
+            </button>;
           })}
         </div>}
       </section>
