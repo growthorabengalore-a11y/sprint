@@ -1,10 +1,11 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, forwardRef, useMemo, useRef, useState } from 'react';
 import { FiDownload, FiRefreshCw, FiUsers } from 'react-icons/fi';
 import * as XLSX from 'xlsx';
 import { api, errMsg } from '../../api';
 import { Empty, ErrorBox, Modal, Skeleton, toast } from '../../components/ui';
 import { useFetch } from '../../components/useFetch';
-import { fmtDate } from '../../utils/format';
+import { downloadPng } from '../../utils/exportPng';
+import { fmtDate, nowStamp } from '../../utils/format';
 
 type LeadStatus = 'Cold' | 'Warm' | 'Hot';
 type EmployeeLead = {
@@ -13,6 +14,8 @@ type EmployeeLead = {
   paymentStatus: string;
   leaderRemarks: string;
   leadCount: number;
+  phone: string;
+  companyName: string;
 };
 type EmployeeLeadUpdate = {
   id: string;
@@ -30,57 +33,115 @@ type LeadRow = EmployeeLead & {
   employeeName: string;
   employeeCode: string;
   dateKey: string;
+  createdAt: string;
 };
 type DateRange = { from: string; to: string };
 
-function AssigneeDetails({ assignee, leads, onClose, onSave }: {
+function AssigneeDetails({ assignee, leads, range, onClose, onSave }: {
   assignee: string;
   leads: LeadRow[];
+  range: DateRange;
   onClose: () => void;
-  onSave: (lead: LeadRow, remarks: string) => Promise<void>;
+  onSave: (lead: LeadRow, leadStatus: LeadStatus, remarks: string) => Promise<void>;
 }) {
   const [remarks, setRemarks] = useState<Record<string, string>>(() => Object.fromEntries(
     leads.map((lead) => [`${lead.updateId}:${lead.leadIndex}`, lead.leaderRemarks || '']),
   ));
+  const [statuses, setStatuses] = useState<Record<string, LeadStatus>>(() => Object.fromEntries(
+    leads.map((lead) => [`${lead.updateId}:${lead.leadIndex}`, lead.leadStatus]),
+  ));
   const [saving, setSaving] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const reportRef = useRef<HTMLDivElement>(null);
   const orderedLeads = [...leads].sort((a, b) => b.dateKey.localeCompare(a.dateKey) || a.employeeName.localeCompare(b.employeeName));
 
   const submit = async (event: FormEvent<HTMLFormElement>, lead: LeadRow, key: string) => {
     event.preventDefault();
     setSaving(key);
     try {
-      await onSave(lead, remarks[key] || '');
+      await onSave(lead, statuses[key] || lead.leadStatus, remarks[key] || '');
     } finally {
       setSaving(null);
     }
   };
+  const downloadReport = async () => {
+    if (!reportRef.current || !orderedLeads.length) return;
+    setExporting(true);
+    try {
+      await downloadPng(reportRef.current, `Assigned-Leads-${assignee}-${range.from || 'start'}-to-${range.to || 'today'}.png`);
+    } catch (exportError) {
+      toast(errMsg(exportError), 'err');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
-    <Modal title={`${assignee} Leads`} wide onClose={onClose}>
-      <div className="space-y-3">
-        <p className="text-sm text-slate-500">{leads.reduce((count, lead) => count + (lead.leadCount || 1), 0)} leads assigned to {assignee}.</p>
-        <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-1">
+    <>
+      <Modal title={`${assignee} Leads`} wide onClose={onClose}>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-slate-500">{leads.reduce((count, lead) => count + (lead.leadCount || 1), 0)} leads assigned to {assignee} · {range.from ? fmtDate(range.from) : 'All dates'} to {range.to ? fmtDate(range.to) : 'Today'}</p>
+            <button type="button" className="btn btn-primary !min-h-[36px] !px-3 text-xs" disabled={!orderedLeads.length || exporting} onClick={() => void downloadReport()}><FiDownload />{exporting ? 'Preparing…' : 'Download PNG'}</button>
+          </div>
+          <div className="max-h-[70vh] overflow-auto">
+            <table className="w-full min-w-[1250px] border-collapse">
+              <thead><tr>{['Who submitted', 'Client / assignee', 'Phone number', 'Company name', 'Date & time', 'Status', 'Remark', ''].map((heading) => <th key={heading} className="th">{heading}</th>)}</tr></thead>
+              <tbody>
           {orderedLeads.map((lead) => {
             const key = `${lead.updateId}:${lead.leadIndex}`;
             return (
-              <form key={key} className="rounded-xl border border-slate-200 p-3" onSubmit={(event) => void submit(event, lead, key)}>
-                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2">
-                  <div><h3 className="font-bold">{lead.employeeName} <span className="font-normal text-slate-500">({lead.employeeCode})</span></h3><p className="text-xs text-slate-500">{fmtDate(lead.dateKey)} · {lead.leadCount || 1} {lead.leadCount === 1 ? 'lead' : 'leads'}</p></div>
-                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${lead.leadStatus === 'Hot' ? 'bg-emerald-100 text-emerald-800' : lead.leadStatus === 'Warm' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>{lead.leadStatus}</span>
-                </div>
-                <div className="grid gap-3 py-3 sm:grid-cols-2">
-                  <div><div className="text-xs font-semibold text-slate-500">Payment status</div><p className="mt-1 whitespace-pre-wrap text-sm">{lead.paymentStatus || '—'}</p></div>
-                  <div><label className="label" htmlFor={`leader-remarks-${key}`}>Leader remarks</label><textarea id={`leader-remarks-${key}`} rows={2} maxLength={500} className="input resize-y" value={remarks[key] || ''} onChange={(event) => setRemarks((current) => ({ ...current, [key]: event.target.value }))} placeholder="Write remarks for this lead" /></div>
-                </div>
-                <div className="flex justify-end"><button type="submit" className="btn btn-primary !min-h-[36px] !px-3 !py-1.5 text-xs" disabled={saving === key}>{saving === key ? 'Saving…' : 'Submit remarks'}</button></div>
-              </form>
+              <tr key={key}>
+                <td className="td font-semibold">{lead.employeeName}<span className="block text-xs text-slate-500">{lead.employeeCode}</span></td>
+                <td className="td">{lead.assignedTo}</td>
+                <td className="td">{lead.phone || '—'}</td>
+                <td className="td font-semibold">{lead.companyName || '—'}</td>
+                <td className="td">{fmtDate(lead.dateKey)}<span className="block text-xs text-slate-500">{new Date(lead.createdAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}</span></td>
+                <td className="td"><form id={`assigned-lead-${key}`} onSubmit={(event) => void submit(event, lead, key)}>
+                  <select aria-label={`Status for ${lead.companyName || lead.assignedTo}`} className="input min-w-24" value={statuses[key] || lead.leadStatus} onChange={(event) => setStatuses((current) => ({ ...current, [key]: event.target.value as LeadStatus }))}>
+                    {(['Cold', 'Warm', 'Hot'] as const).map((status) => <option key={status} value={status}>{status}</option>)}
+                  </select>
+                </form></td>
+                <td className="td"><textarea form={`assigned-lead-${key}`} aria-label={`Remark for ${lead.companyName || lead.assignedTo}`} rows={2} maxLength={500} className="input min-w-52 resize-y" value={remarks[key] || ''} onChange={(event) => setRemarks((current) => ({ ...current, [key]: event.target.value }))} placeholder="Add remark" /></td>
+                <td className="td"><button type="submit" form={`assigned-lead-${key}`} className="btn btn-primary !min-h-[34px] !px-2.5 text-xs" disabled={saving === key}>{saving === key ? 'Saving…' : 'Save'}</button></td>
+              </tr>
             );
           })}
+              </tbody>
+            </table>
+          </div>
         </div>
+      </Modal>
+      <div className="pointer-events-none fixed -left-[12000px] top-0" aria-hidden="true">
+        <AssignedLeadsPng ref={reportRef} assignee={assignee} range={range} leads={orderedLeads} />
       </div>
-    </Modal>
+    </>
   );
 }
+
+const AssignedLeadsPng = forwardRef<HTMLDivElement, { assignee: string; range: DateRange; leads: LeadRow[] }>(({ assignee, range, leads }, ref) => {
+  const cell: React.CSSProperties = { border: '1px solid #cfd6e4', padding: '9px 10px', fontSize: 12, textAlign: 'left', verticalAlign: 'top', overflowWrap: 'anywhere' };
+  return <div ref={ref} style={{ width: 1200, background: '#fff', color: '#1b2437', fontFamily: 'Arial, sans-serif', padding: 18 }}>
+    <header style={{ background: '#9f1239', color: '#fff', padding: '16px 20px' }}>
+      <div style={{ fontSize: 12, fontWeight: 700 }}>GROWTHORA · ASSIGNED LEADS</div>
+      <div style={{ marginTop: 4, fontSize: 23, fontWeight: 800 }}>{assignee} · LEADS</div>
+      <div style={{ marginTop: 5, fontSize: 12 }}>{range.from ? fmtDate(range.from) : 'All dates'} – {range.to ? fmtDate(range.to) : 'Today'} · {leads.length} RECORDS · GENERATED {nowStamp()} (IST)</div>
+    </header>
+    <table style={{ width: '100%', marginTop: 14, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+      <thead><tr style={{ background: '#dfe6f3' }}>{['Who submitted', 'Client / assignee', 'Phone number', 'Company name', 'Status', 'Remark'].map((heading) => <th key={heading} style={{ ...cell, fontWeight: 800 }}>{heading}</th>)}</tr></thead>
+      <tbody>{leads.map((lead, index) => <tr key={`${lead.updateId}-${lead.leadIndex}`} style={{ background: index % 2 ? '#f8fafc' : '#fff' }}>
+        <td style={{ ...cell, fontWeight: 700 }}>{lead.employeeName}</td>
+        <td style={cell}>{lead.assignedTo}</td>
+        <td style={cell}>{lead.phone || '—'}</td>
+        <td style={cell}>{lead.companyName || '—'}</td>
+        <td style={{ ...cell, fontWeight: 700, color: lead.leadStatus === 'Hot' ? '#047857' : lead.leadStatus === 'Warm' ? '#b45309' : '#475569' }}>{lead.leadStatus}</td>
+        <td style={{ ...cell, background: lead.leaderRemarks ? '#fef3c7' : undefined }}>{lead.leaderRemarks || '—'}</td>
+      </tr>)}
+        {!leads.length && <tr><td colSpan={6} style={{ ...cell, textAlign: 'center' }}>NO LEADS IN THIS DATE RANGE.</td></tr>}
+      </tbody>
+    </table>
+  </div>;
+});
 
 export default function AssignedLeads() {
   const [range, setRange] = useState<DateRange>({ from: '', to: '' });
@@ -94,6 +155,7 @@ export default function AssignedLeads() {
     employeeName: update.employeeName,
     employeeCode: update.employeeCode,
     dateKey: update.dateKey,
+    createdAt: update.createdAt,
     leadCount: lead.leadCount || 1,
   }))), [data, validRange]);
   const groups = useMemo(() => {
@@ -109,10 +171,10 @@ export default function AssignedLeads() {
   }, [leads]);
   const selectedGroup = groups.find((group) => group.name.toLocaleLowerCase() === selectedAssignee?.toLocaleLowerCase());
 
-  const saveRemarks = async (lead: LeadRow, leaderRemarks: string) => {
+  const saveRemarks = async (lead: LeadRow, leadStatus: LeadStatus, leaderRemarks: string) => {
     try {
-      await api.put(`/lead-updates/admin/${lead.updateId}/remarks`, { leadIndex: lead.leadIndex, leaderRemarks: leaderRemarks.trim() });
-      toast('Leader remarks saved.');
+      await api.put(`/lead-updates/admin/${lead.updateId}/remarks`, { leadIndex: lead.leadIndex, leadStatus, leaderRemarks: leaderRemarks.trim() });
+      toast('Lead status and remark saved.');
       await reload();
     } catch (requestError) {
       toast(errMsg(requestError), 'err');
@@ -169,7 +231,7 @@ export default function AssignedLeads() {
           })}
         </div>}
       </section>
-      {selectedGroup && <AssigneeDetails assignee={selectedGroup.name} leads={selectedGroup.leads} onClose={() => setSelectedAssignee(null)} onSave={saveRemarks} />}
+      {selectedGroup && <AssigneeDetails assignee={selectedGroup.name} leads={selectedGroup.leads} range={range} onClose={() => setSelectedAssignee(null)} onSave={saveRemarks} />}
     </div>
   );
 }

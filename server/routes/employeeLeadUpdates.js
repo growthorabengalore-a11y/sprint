@@ -71,6 +71,7 @@ const adminLegacyLeadInput = z.object({
 const leaderRemarksInput = z.object({
   leadIndex: z.number().int().min(0).max(99),
   leaderRemarks: z.string().trim().max(500),
+  leadStatus: z.enum(['Cold', 'Warm', 'Hot']).optional(),
 }).strict();
 
 function safeUpdate(update, employee, editableUntil = null) {
@@ -487,13 +488,18 @@ r.put('/admin/:id/remarks', requireAdminPage('leads'), wrap(async (req, res) => 
   if (Array.isArray(update.leads) && update.leads.length) {
     if (input.leadIndex >= update.leads.length) throw new HttpError(400, 'Lead not found in this update');
     update.leads[input.leadIndex].leaderRemarks = input.leaderRemarks;
+    if (input.leadStatus) update.leads[input.leadIndex].leadStatus = input.leadStatus;
   } else {
     if (input.leadIndex !== 0) throw new HttpError(400, 'Lead not found in this update');
     update.leaderRemarks = input.leaderRemarks;
+    if (input.leadStatus) update.leadStatus = input.leadStatus;
   }
   await update.save();
-  audit(req, 'employee_lead_update_leader_remarks', String(update._id), { leadIndex: input.leadIndex });
-  res.json({ ok: true, leaderRemarks: input.leaderRemarks });
+  audit(req, 'employee_lead_update_admin_status_remarks', String(update._id), {
+    leadIndex: input.leadIndex,
+    leadStatus: input.leadStatus,
+  });
+  res.json({ ok: true, leaderRemarks: input.leaderRemarks, leadStatus: input.leadStatus });
 }));
 
 export default r;
