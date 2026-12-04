@@ -34,6 +34,9 @@ const memberInput = z.object({
 const paymentInput = z.object({
   amount: z.number().finite().min(0.01).max(1000000000),
 }).strict();
+const memberTargetInput = z.object({
+  weeklyTarget: z.number().finite().min(0.01).max(1000000000),
+}).strict();
 
 async function findTeam(req, id) {
   const team = await GreaterRewardsTeam.findOne({ _id: idParam(id), ...teamScope(req) });
@@ -49,8 +52,8 @@ function safeTeam(team, from, to) {
     return date;
   };
   const weekStartKey = to ? mondayOf(to).toISOString().slice(0, 10) : null;
-  const memberTargetForPeriod = from && to ? weeklyTarget * 4 : null;
   const members = team.members.map((member) => {
+    const memberWeeklyTarget = member.weeklyTarget ?? weeklyTarget;
     const payments = member.payments.filter((payment) => (!from || payment.dateKey >= from) && (!to || payment.dateKey <= to));
     const archived = payments.reduce((total, payment) => total + payment.amount, 0);
     const weeklyArchived = weekStartKey
@@ -60,17 +63,17 @@ function safeTeam(team, from, to) {
       id: String(member._id),
       name: member.name,
       designation: member.designation,
-      weeklyTarget,
+      weeklyTarget: memberWeeklyTarget,
       weeklyArchived,
-      targetForPeriod: memberTargetForPeriod,
+      targetForPeriod: from && to ? memberWeeklyTarget * 4 : null,
       archived,
-      performance: memberTargetForPeriod ? Math.min(archived / memberTargetForPeriod * 100, 100) : null,
+      performance: from && to && memberWeeklyTarget ? Math.min(archived / (memberWeeklyTarget * 4) * 100, 100) : null,
       payments: payments.map((payment) => ({ id: String(payment._id), amount: payment.amount, dateKey: payment.dateKey, createdAt: payment.createdAt })),
     };
   });
   const weeklyArchived = members.reduce((total, member) => total + member.weeklyArchived, 0);
   const archived = members.reduce((total, member) => total + member.archived, 0);
-  const targetForPeriod = memberTargetForPeriod == null ? null : memberTargetForPeriod * members.length;
+  const targetForPeriod = from && to ? members.reduce((total, member) => total + member.targetForPeriod, 0) : null;
   return {
     id: String(team._id),
     teamName: team.teamName,
@@ -127,7 +130,7 @@ r.delete('/:id', wrap(async (req, res) => {
 r.post('/:id/members', wrap(async (req, res) => {
   const input = memberInput.parse(req.body);
   const team = await findTeam(req, req.params.id);
-  team.members.push(input);
+  team.members.push({ ...input, weeklyTarget: targetForTeamName(team.teamName) ?? team.weeklyTarget });
   await team.save();
   const member = team.members[team.members.length - 1];
   audit(req, 'greater_rewards_member_create', String(team._id), { memberId: String(member._id), name: member.name });
@@ -143,6 +146,21 @@ r.put('/:id/members/:memberId', wrap(async (req, res) => {
   member.designation = input.designation;
   await team.save();
   audit(req, 'greater_rewards_member_update', String(team._id), { memberId: String(member._id), name: member.name });
+  res.json({ ok: true, team: safeTeam(team, null, null) });
+}));
+
+r.put('/:id/members/:memberId/target', wrap(async (req, res) => {
+  const input = memberTargetInput.parse(req.body);
+  const team = await findTeam(req, req.params.id);
+  const member = team.members.id(idParam(req.params.memberId));
+  if (!member) throw new HttpError(404, 'Member not found');
+  member.weeklyTarget = input.weeklyTarget;
+  await team.save();
+  audit(req, 'greater_rewards_member_target_update', String(team._id), {
+    memberId: String(member._id),
+    name: member.name,
+    weeklyTarget: member.weeklyTarget,
+  });
   res.json({ ok: true, team: safeTeam(team, null, null) });
 }));
 

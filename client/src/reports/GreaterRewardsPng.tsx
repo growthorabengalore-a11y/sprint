@@ -37,7 +37,7 @@ const GreaterRewardsPng = forwardRef<HTMLDivElement, { team: Team; from: string;
     </header>
     <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
       {[
-        ['Weekly target per leader', inr(team.weeklyTarget)],
+        ['Team default weekly target', inr(team.weeklyTarget)],
         ['Weekly archived', inr(totalWeeklyArchived)],
         ['Total target', inr(totalTarget)],
         ['Total archived', inr(totalArchived)],

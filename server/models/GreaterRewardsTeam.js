@@ -8,6 +8,7 @@ const paymentSchema = new mongoose.Schema({
 const memberSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 100 },
   designation: { type: String, required: true, trim: true, maxlength: 100 },
+  weeklyTarget: { type: Number, min: 0.01, max: 1000000000 },
   payments: { type: [paymentSchema], default: [] },
 }, { timestamps: true });
 

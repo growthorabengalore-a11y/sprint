@@ -1,10 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isEmployeeLeadUpdateEditable } from '../routes/employeeLeadUpdates.js';
+import { isEmployeeLeadUpdateEditable, leadEmployeeScope } from '../routes/employeeLeadUpdates.js';
 import { EmployeeLeadUpdate } from '../models/EmployeeLeadUpdate.js';
 
 const now = new Date('2026-11-24T12:00:00.000Z');
 const update = { dateKey: '2026-11-24', createdAt: new Date('2026-11-24T11:00:01.000Z') };
+
+test('lead management includes legacy employees matched by the assigned branch name', () => {
+  assert.deepEqual(leadEmployeeScope({
+    user: { role: 'operations', branchId: 'branch-id', branchName: 'North Branch' },
+  }), {
+    role: 'employee',
+    $or: [
+      { branchId: 'branch-id' },
+      { branchId: null, branchName: 'North Branch' },
+    ],
+  });
+});
+
+test('lead management keeps existing scope when the admin has no assigned branch', () => {
+  assert.deepEqual(leadEmployeeScope({ user: { role: 'operations' } }), {
+    role: 'employee',
+    branchId: { $in: [] },
+  });
+});
 
 test('employee lead updates are editable before one hour', () => {
   assert.equal(isEmployeeLeadUpdateEditable(update, now), true);

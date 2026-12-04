@@ -16,6 +16,17 @@ import { businessDateKey, isValidDateKey, rangeKeys } from '../utils/time.js';
 
 const r = Router();
 const editWindowMs = 60 * 60 * 1000;
+export const leadEmployeeScope = (req) => {
+  const scope = employeeScope(req);
+  if (!req.user?.branchId || !req.user?.branchName) return scope;
+  return {
+    role: 'employee',
+    $or: [
+      { branchId: req.user.branchId },
+      { branchId: null, branchName: req.user.branchName },
+    ],
+  };
+};
 export const isEmployeeLeadUpdateEditable = (update, now) => {
   const age = now.getTime() - new Date(update.createdAt).getTime();
   return age >= 0 && age < editWindowMs;
@@ -213,7 +224,7 @@ async function sendLeadDocument(req, res, employeeOnly) {
   let filter = { _id: req.params.id, 'leads.documents._id': req.params.fileId };
   if (employeeOnly) filter.employee = req.user._id;
   else {
-    const employees = await User.find(employeeScope(req)).distinct('_id');
+    const employees = await User.find(leadEmployeeScope(req)).distinct('_id');
     filter.employee = { $in: employees };
   }
   const update = await EmployeeLeadUpdate.findOne(filter).lean();
@@ -366,7 +377,7 @@ r.get('/admin/missing', requireAdminPage('leads'), wrap(async (req, res) => {
   if (from > to || rangeKeys(from, to).length > 400) throw new HttpError(400, 'Invalid date range');
 
   const employees = await User.find({
-    ...employeeScope(req),
+    ...leadEmployeeScope(req),
     archived: false,
     employeeId: { $nin: ['GROWTHORA282', 'GROWTHORA292'] },
     name: { $nin: [/^RADHA$/i, /^SHRUTHI SHIVAPUJI$/i] },
@@ -412,7 +423,7 @@ r.get('/admin/missing', requireAdminPage('leads'), wrap(async (req, res) => {
 }));
 
 r.get('/admin/recipients', requireAdminPage('leads'), wrap(async (req, res) => {
-  const scopedEmployees = await User.find(employeeScope(req)).distinct('_id');
+  const scopedEmployees = await User.find(leadEmployeeScope(req)).distinct('_id');
   const query = { employee: { $in: scopedEmployees } };
   const [leadRecipients, legacyRecipients] = await Promise.all([
     EmployeeLeadUpdate.distinct('leads.assignedTo', query),
@@ -427,7 +438,7 @@ r.get('/admin/recipients', requireAdminPage('leads'), wrap(async (req, res) => {
 }));
 
 r.get('/admin', requireAdminPage('leads'), wrap(async (req, res) => {
-  const scopedEmployees = await User.find(employeeScope(req)).distinct('_id');
+  const scopedEmployees = await User.find(leadEmployeeScope(req)).distinct('_id');
   const query = { employee: { $in: scopedEmployees } };
   const from = req.query.from ? z.string().refine(isValidDateKey, 'Enter a valid start date').parse(req.query.from) : null;
   const to = req.query.to ? z.string().refine(isValidDateKey, 'Enter a valid end date').parse(req.query.to) : null;
@@ -463,7 +474,7 @@ async function findEditableUpdate(id, employeeId) {
 r.put('/admin/:id', requireAdminPage('leads'), wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'Lead update not found');
   const input = adminLegacyLeadInput.parse(req.body);
-  const scopedEmployees = await User.find(employeeScope(req)).distinct('_id');
+  const scopedEmployees = await User.find(leadEmployeeScope(req)).distinct('_id');
   const update = await EmployeeLeadUpdate.findOne({ _id: req.params.id, employee: { $in: scopedEmployees } });
   if (!update) throw new HttpError(404, 'Lead update not found');
   update.leadCount = input.leads.length;
@@ -486,7 +497,7 @@ r.put('/admin/:id', requireAdminPage('leads'), wrap(async (req, res) => {
 r.put('/admin/:id/remarks', requireAdminPage('leads'), wrap(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'Lead update not found');
   const input = leaderRemarksInput.parse(req.body);
-  const scopedEmployees = await User.find(employeeScope(req)).distinct('_id');
+  const scopedEmployees = await User.find(leadEmployeeScope(req)).distinct('_id');
   const update = await EmployeeLeadUpdate.findOne({ _id: req.params.id, employee: { $in: scopedEmployees } });
   if (!update) throw new HttpError(404, 'Lead update not found');
   if (Array.isArray(update.leads) && update.leads.length) {
