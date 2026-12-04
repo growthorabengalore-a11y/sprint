@@ -60,6 +60,7 @@ export default function Employees() {
     <div className="flex flex-wrap gap-1">
       <button title="View" className="btn btn-ghost !px-3" onClick={() => setModal({ t: 'view', e })}><FiEye /></button>
       {!e.archived && <>
+        {e.isLocked && <button title="Remove block" className="btn btn-ghost !px-3 text-amber-800" disabled={busy} onClick={() => run(() => api.post(`/employees/${e.id}/unlock`), 'Account unlocked')}><FiCheckCircle /> Remove block</button>}
         <button title="Edit" className="btn btn-ghost !px-3" onClick={() => setModal({ t: 'edit', e })}><FiEdit2 /></button>
         <button title={e.isActive ? 'Disable' : 'Enable'} className="btn btn-ghost !px-3" onClick={() => setModal({ t: 'toggle', e })}>{e.isActive ? <FiSlash /> : <FiCheckCircle />}</button>
         <button title="Delete" className="btn btn-ghost !px-3 text-red-600" onClick={() => setModal({ t: 'delete', e })}><FiTrash2 /></button></>}
