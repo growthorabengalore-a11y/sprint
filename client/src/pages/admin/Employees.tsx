@@ -40,13 +40,14 @@ export default function Employees() {
   const [q, setQ] = useState(''); const [showArchived, setArch] = useState(false);
   const { data, loading, error, reload } = useFetch('/employees', { q, archived: showArchived });
   const [modal, setModal] = useState<any>(null); const [busy, setBusy] = useState(false);
+  const [temporaryPassword, setTemporaryPassword] = useState<{ employee: any; value: string } | null>(null);
   const items: any[] = data?.items || [];
   const run = async (fn: () => Promise<any>, ok: string) => { setBusy(true); try { const r = await fn(); toast(ok); setModal(null); reload(); return r; } catch (e) { toast(errMsg(e), 'err'); } finally { setBusy(false); } };
   const resetPassword = async (employee: any) => {
     setBusy(true);
     try {
       const { data } = await api.post(`/employees/${employee.id}/reset-password`);
-      setModal({ t: 'reset', d: { employee, temporaryPassword: data.temporaryPassword } });
+      setTemporaryPassword({ employee, value: data.temporaryPassword });
       toast('Password reset.');
       reload();
     } catch (e) {
@@ -63,7 +64,7 @@ export default function Employees() {
         <button title={e.isActive ? 'Disable' : 'Enable'} className="btn btn-ghost !px-3" onClick={() => setModal({ t: 'toggle', e })}>{e.isActive ? <FiSlash /> : <FiCheckCircle />}</button>
         <button title="Delete" className="btn btn-ghost !px-3 text-red-600" onClick={() => setModal({ t: 'delete', e })}><FiTrash2 /></button></>}
     </div>);
-  const badge = (e: any) => <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${e.archived ? 'bg-slate-200 text-slate-700' : e.isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>{e.archived ? 'Archived' : e.isActive ? 'Active' : 'Disabled'}</span>;
+  const badge = (e: any) => <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${e.archived ? 'bg-slate-200 text-slate-700' : e.isLocked ? 'bg-amber-100 text-amber-800' : e.isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>{e.archived ? 'Archived' : e.isLocked ? 'Locked' : e.isActive ? 'Active' : 'Disabled'}</span>;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2"><h1 className="text-xl font-bold">{user?.branchName ? `${user.branchName} Champs` : 'Bangalore Champs'}</h1><button className="btn btn-primary" onClick={() => setModal({ t: 'add' })}><FiPlus /> Add employee</button></div>
@@ -78,13 +79,15 @@ export default function Employees() {
           <div className="text-sm text-slate-600">{e.employeeId} · {e.jobRole || 'BDE'}</div><div className="break-all text-sm">{e.email}</div><div className="text-sm">{e.phone}</div><div className="mt-2">{actions(e)}</div></div>)}</div></>}
       {modal?.t === 'add' && <EmployeeForm onClose={() => setModal(null)} onDone={(d: any) => { reload(); setModal({ t: 'created', d }); }} />}
       {modal?.t === 'edit' && <EmployeeForm initial={modal.e} onClose={() => setModal(null)} onDone={() => { setModal(null); reload(); }} />}
-      {(modal?.t === 'created' || modal?.t === 'reset') && <Modal title={modal.t === 'created' ? 'Employee created' : 'Temporary password'} onClose={() => setModal(null)}><p className="text-sm">Employee ID: <b>{modal.d.employee.employeeId}</b></p><p className="mt-2 text-sm">Temporary password (shown only once — share it securely):</p><div className="mt-1 select-all rounded-lg bg-slate-100 p-3 font-mono text-lg">{modal.d.temporaryPassword}</div><p className="mt-2 text-xs text-slate-500">The employee must use this password to sign in and set a new password before continuing.</p><div className="mt-4 text-right"><button className="btn btn-primary" onClick={() => setModal(null)}>Done</button></div></Modal>}
-      {modal?.t === 'view' && <Modal title={modal.e.name} onClose={() => setModal(null)}><dl className="grid grid-cols-3 gap-2 text-sm">{[['Employee ID', modal.e.employeeId], ['Role', modal.e.jobRole || 'BDE'], ['Email', modal.e.email], ['Phone', modal.e.phone], ['Status', modal.e.archived ? 'Archived' : modal.e.isActive ? 'Active' : 'Disabled'], ['Face', modal.e.faceRegistered ? 'Registered' : 'Not registered'], ['Created', fmtDate(modal.e.createdAt.slice(0, 10))]].map(([k, v]) => <><dt key={k} className="font-semibold text-slate-500">{k}</dt><dd key={k + 'v'} className="col-span-2 break-all">{v}</dd></>)}</dl>
+      {modal?.t === 'created' && <Modal title="Employee created" onClose={() => setModal(null)}><p className="text-sm">Employee ID: <b>{modal.d.employee.employeeId}</b></p><p className="mt-2 text-sm">Temporary password (shown only once — share it securely):</p><div className="mt-1 select-all rounded-lg bg-slate-100 p-3 font-mono text-lg">{modal.d.temporaryPassword}</div><p className="mt-2 text-xs text-slate-500">The employee must use this password to sign in and set a new password before continuing.</p><div className="mt-4 text-right"><button className="btn btn-primary" onClick={() => setModal(null)}>Done</button></div></Modal>}
+      {modal?.t === 'view' && <Modal title={modal.e.name} onClose={() => setModal(null)}><dl className="grid grid-cols-3 gap-2 text-sm">{[['Employee ID', modal.e.employeeId], ['Role', modal.e.jobRole || 'BDE'], ['Email', modal.e.email], ['Phone', modal.e.phone], ['Status', modal.e.archived ? 'Archived' : modal.e.isLocked ? 'Locked' : modal.e.isActive ? 'Active' : 'Disabled'], ['Face', modal.e.faceRegistered ? 'Registered' : 'Not registered'], ['Created', fmtDate(modal.e.createdAt.slice(0, 10))]].map(([k, v]) => <><dt key={k} className="font-semibold text-slate-500">{k}</dt><dd key={k + 'v'} className="col-span-2 break-all">{v}</dd></>)}</dl>
         {!modal.e.archived && <div className="mt-4 flex flex-wrap gap-2"><button className="btn btn-ghost" disabled={busy} onClick={() => void resetPassword(modal.e)}><FiKey /> Reset password</button>
+          {modal.e.isLocked && <button className="btn btn-ghost" disabled={busy} onClick={() => run(() => api.post(`/employees/${modal.e.id}/unlock`), 'Account unlocked')}><FiCheckCircle /> Remove block</button>}
           {modal.e.faceRegistered && <button className="btn btn-ghost text-red-600" onClick={() => setModal({ t: 'delface', e: modal.e })}><FiCamera /> Delete face data</button>}</div>}</Modal>}
       {modal?.t === 'toggle' && <Confirm danger={modal.e.isActive} busy={busy} title={modal.e.isActive ? 'Disable employee?' : 'Enable employee?'} text={modal.e.isActive ? `${modal.e.name} will be logged out and unable to submit anything.` : `${modal.e.name} will be able to log in again.`} onNo={() => setModal(null)} onYes={() => run(() => api.patch(`/employees/${modal.e.id}/status`, { isActive: !modal.e.isActive }), 'Status updated')} />}
       {modal?.t === 'delete' && <Confirm busy={busy} title="Delete employee?" text={`${modal.e.name} (${modal.e.employeeId}) will be archived. Historical sprint and attendance records are kept and the ID is never reused.`} onNo={() => setModal(null)} onYes={() => run(() => api.delete(`/employees/${modal.e.id}`), 'Employee archived')} />}
       {modal?.t === 'delface' && <Confirm busy={busy} title="Delete face data?" text="The registered face photos and embeddings will be permanently removed. The employee must register again." onNo={() => setModal(null)} onYes={() => run(() => api.delete(`/employees/${modal.e.id}/face`), 'Face data deleted')} />}
+      {temporaryPassword && <Modal title="Temporary password" onClose={() => setTemporaryPassword(null)}><p className="text-sm">Employee ID: <b>{temporaryPassword.employee.employeeId}</b></p><p className="mt-2 text-sm">Temporary password (shown only once — share it securely):</p><div className="mt-1 select-all rounded-lg bg-slate-100 p-3 font-mono text-lg">{temporaryPassword.value}</div><p className="mt-2 text-xs text-slate-500">The employee must use this password to sign in and set a new password before continuing.</p><div className="mt-4 text-right"><button className="btn btn-primary" onClick={() => setTemporaryPassword(null)}>Done</button></div></Modal>}
     </div>
   );
 }

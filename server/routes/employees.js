@@ -18,7 +18,7 @@ const body = z.object({
 }).strict();
 const tempPassword = () => crypto.randomBytes(6).toString('base64url') + '7a';
 const view = (u) => ({ id: u._id, employeeId: u.employeeId, name: u.name, email: u.email, phone: u.phone, isActive: u.isActive,
-  jobRole: u.jobRole || 'BDE', faceRegistered: u.faceRegistered, archived: u.archived, createdAt: u.createdAt });
+  jobRole: u.jobRole || 'BDE', faceRegistered: u.faceRegistered, archived: u.archived, isLocked: Boolean(u.lockUntil && u.lockUntil > new Date()), createdAt: u.createdAt });
 
 r.get('/', requireAnyAdminPage('champs', 'performance', 'attendance-reports'), wrap(async (req, res) => {
   const q = { ...employeeScope(req), archived: req.query.archived === 'true' };
@@ -53,6 +53,12 @@ r.patch('/:id/status', requireAdminPage('champs'), wrap(async (req, res) => {
   const u = await User.findOneAndUpdate({ _id: req.params.id, ...employeeScope(req) }, { isActive, $inc: { tokenVersion: 1 } }, { new: true });
   if (!u) throw new HttpError(404, 'Not found');
   audit(req, isActive ? 'employee_enable' : 'employee_disable', u.employeeId);
+  res.json({ ok: true, employee: view(u) });
+}));
+r.post('/:id/unlock', requireAdminPage('champs'), wrap(async (req, res) => {
+  const u = await User.findOneAndUpdate({ _id: req.params.id, ...employeeScope(req) }, { failedLogins: 0, lockUntil: null }, { new: true });
+  if (!u) throw new HttpError(404, 'Not found');
+  audit(req, 'employee_unlock', u.employeeId);
   res.json({ ok: true, employee: view(u) });
 }));
 r.post('/:id/reset-password', requireAdminPage('champs'), wrap(async (req, res) => {
