@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { FiPhone, FiPhoneCall, FiClock, FiCalendar } from 'react-icons/fi';
 import { api, errMsg } from '../../api';
 import { useFetch } from '../../components/useFetch';
@@ -6,11 +6,31 @@ import { Empty, ErrorBox, Modal, Skeleton, toast } from '../../components/ui';
 
 type Lead = { id: string; customerName: string; mobileNumber: string; alternateNumber: string; companyName: string; directorName: string; paidUpCapital: string; incorporationDate: string; natureOfBusiness: string; email: string; state: string; city: string; address: string; leadStatus: string; nextFollowUpAt: string | null };
 type Campaign = { id: string; _id?: string; campaignName: string; startDate: string; endDate: string; status: string };
+type CallSession = { callSessionId: string; leadId: string; customerNumber: string; callInitiatedAt: string; lead: Lead; syncStatus?: string };
+type NativeCallResult = { callStatus: string; callDurationSeconds: number | null; callStartTime: string | null; callEndTime: string | null; nativeCallEntryKey?: string; phoneAccountId?: string | null };
+
+declare global {
+  interface Window {
+    GrowthoraAndroidCalls?: {
+      postMessage: (message: string) => void;
+    };
+  }
+}
+
+const nativeCallSyncSupported = () => typeof window.GrowthoraAndroidCalls?.postMessage === 'function';
+const postNativeCallMessage = (action: string, payload: Record<string, unknown> = {}) => {
+  window.GrowthoraAndroidCalls?.postMessage(JSON.stringify({ action, ...payload }));
+};
 
 const durationText = (seconds: number | null) => {
   if (seconds == null) return 'Not recorded';
   const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
   return [h, m, s].map((value) => String(value).padStart(2, '0')).join(':');
+};
+const localDateTimeValue = (value: string | null) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
 
 export default function Calls() {
@@ -21,6 +41,10 @@ export default function Calls() {
   const [callLead, setCallLead] = useState<Lead | null>(null);
   const [dialed, setDialed] = useState(false);
   const [followUpNeeded, setFollowUpNeeded] = useState(false);
+  const [activeSession, setActiveSession] = useState<CallSession | null>(null);
+  const [nativeCall, setNativeCall] = useState<NativeCallResult | null>(null);
+  const [syncMessage, setSyncMessage] = useState('');
+  const pendingSessions = useRef(new Map<string, CallSession>());
   const [historyPage, setHistoryPage] = useState(1);
   const [historyFilters, setHistoryFilters] = useState({ search: '', from: '', to: '', disposition: '' });
   const [busy, setBusy] = useState(false);
@@ -31,10 +55,141 @@ export default function Calls() {
   const followUps = useFetch<{ today: Lead[]; upcoming: Lead[]; overdue: Lead[] }>('/calling/my/follow-ups');
   const dispositions = useFetch<{ items: { id: string; name: string }[] }>('/calling/dispositions');
 
-  const callNow = (lead: Lead) => {
-    setCallLead(lead);
-    setDialed(false);
-    setFollowUpNeeded(false);
+  useEffect(() => {
+    let active = true;
+    const handleNativeResult = async (result: any) => {
+      if (!result?.callSessionId) return;
+      let session = pendingSessions.current.get(result.callSessionId) || null;
+      if (!session) {
+        try {
+          const { data } = await api.get('/calling/my/call-sessions/pending');
+          const pending = data.items.find((item: any) => item.callSessionId === result.callSessionId);
+          if (pending?.lead) {
+            session = {
+              callSessionId: pending.callSessionId,
+              leadId: pending.leadId,
+              customerNumber: pending.customerNumber,
+              callInitiatedAt: pending.callInitiatedAt,
+              lead: pending.lead,
+              syncStatus: pending.syncStatus,
+            };
+            pendingSessions.current.set(session.callSessionId, session);
+          }
+        } catch (e) { toast(errMsg(e), 'err'); }
+      }
+      if (!session) return;
+      if (result.status === 'matched') {
+        try {
+          const { data } = await api.post(`/calling/my/call-sessions/${session.callSessionId}/sync`, {
+            nativeCallLogId: result.nativeCallLogId,
+            nativeCallEntryKey: result.nativeCallEntryKey,
+            nativeDeviceId: result.nativeDeviceId,
+            phoneNumber: result.phoneNumber,
+            nativeCallType: result.nativeCallType,
+            callStartedAt: result.callStartedAt,
+            durationSeconds: result.durationSeconds,
+            phoneAccountId: result.phoneAccountId ?? null,
+          });
+          postNativeCallMessage('confirmCallSynced', { callSessionId: session.callSessionId, entryKey: result.nativeCallEntryKey });
+          setActiveSession({ ...session, syncStatus: 'awaiting_disposition' });
+          setCallLead(session.lead);
+          setNativeCall({
+            callStatus: data.call.callStatus,
+            callDurationSeconds: data.call.callDurationSeconds,
+            callStartTime: data.call.callStartTime,
+            callEndTime: data.call.callEndTime,
+            nativeCallEntryKey: result.nativeCallEntryKey,
+            phoneAccountId: data.call.phoneAccountId || null,
+          });
+          setSyncMessage('Android call-log entry matched and synchronized.');
+        } catch (e) {
+          toast(errMsg(e), 'err');
+          setActiveSession(session);
+          setCallLead(session.lead);
+          setSyncMessage('The Android call was found but could not be saved. Retry synchronization before entering the disposition.');
+        }
+        return;
+      }
+      setActiveSession(session);
+      setCallLead(session.lead);
+      setNativeCall(null);
+      setSyncMessage(result.message || (result.status === 'not_found'
+        ? 'No matching call-log entry found yet. Retry synchronization or complete the call manually.'
+        : 'Automatic call-log synchronization is unavailable. Complete the call manually.'));
+    };
+    const onNativeResult = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      try { void handleNativeResult(typeof detail === 'string' ? JSON.parse(detail) : detail); }
+      catch { toast('Could not read the Android call-sync result.', 'err'); }
+    };
+    window.addEventListener('growthora-native-call-result', onNativeResult);
+    api.get('/calling/my/call-sessions/pending').then(({ data }) => {
+      if (!active) return;
+      const sessions = (data.items || []).map((item: any) => ({
+        callSessionId: item.callSessionId,
+        leadId: item.leadId,
+        customerNumber: item.customerNumber,
+        callInitiatedAt: item.callInitiatedAt,
+        lead: item.lead,
+        syncStatus: item.syncStatus,
+      })).filter((item: CallSession) => item.callSessionId && item.lead);
+      sessions.forEach((session: CallSession) => pendingSessions.current.set(session.callSessionId, session));
+      const awaitingDisposition = sessions.find((session: CallSession) => session.syncStatus === 'awaiting_disposition');
+      if (awaitingDisposition) {
+        const saved = data.items.find((item: any) => item.callSessionId === awaitingDisposition.callSessionId);
+        setActiveSession(awaitingDisposition);
+        setCallLead(awaitingDisposition.lead);
+        setNativeCall({
+          callStatus: saved.callStatus,
+          callDurationSeconds: saved.callDurationSeconds,
+          callStartTime: saved.callStartTime,
+          callEndTime: saved.callEndTime,
+          phoneAccountId: saved.phoneAccountId || null,
+        });
+        setSyncMessage('Recovered synchronized call. Add its disposition and remarks.');
+      }
+      if (nativeCallSyncSupported()) {
+        postNativeCallMessage('syncPendingSessions', { sessions: data.items || [] });
+      } else {
+        const pending = sessions.find((session: CallSession) => session.syncStatus === 'pending_call');
+        if (pending) {
+          setActiveSession(pending);
+          setCallLead(pending.lead);
+          setSyncMessage('This browser cannot read Android call logs. Enter the call outcome manually.');
+        }
+      }
+    }).catch((e) => { if (active) toast(errMsg(e), 'err'); });
+    return () => {
+      active = false;
+      window.removeEventListener('growthora-native-call-result', onNativeResult);
+    };
+  }, []);
+
+  const callNow = async (lead: Lead) => {
+    if (activeSession) {
+      toast('Complete or disposition the pending call before starting another call.', 'err');
+      return;
+    }
+    setBusy(true);
+    setSyncMessage('');
+    setNativeCall(null);
+    try {
+      const { data } = await api.post(`/calling/my/leads/${lead.id}/call-sessions`, { callInitiatedAt: new Date().toISOString() });
+      const session: CallSession = { ...data.session, lead, syncStatus: 'pending_call' };
+      setActiveSession(session);
+      pendingSessions.current.set(session.callSessionId, session);
+      const bridge = window.GrowthoraAndroidCalls;
+      if (bridge?.postMessage) {
+        postNativeCallMessage('startCall', { session: data.session });
+        toast('Call session saved. Returning from the phone will start call-log sync.');
+      } else {
+        setCallLead(lead);
+        setDialed(false);
+        setFollowUpNeeded(false);
+        setSyncMessage('Automatic call-log sync requires the Growthora Android app. You can still call and enter the result manually.');
+      }
+    } catch (e) { toast(errMsg(e), 'err'); }
+    finally { setBusy(false); }
   };
   const openDialer = (lead: Lead) => {
     window.location.href = `tel:${lead.mobileNumber.replace(/[^\d+]/g, '')}`;
@@ -47,15 +202,16 @@ export default function Calls() {
     const parts = String(form.get('duration') || '').split(':').map((value) => Number(value));
     let duration: number | null = null;
     if (parts.length === 3 && parts.every((value) => Number.isInteger(value) && value >= 0)) duration = parts[0] * 3600 + parts[1] * 60 + parts[2];
-    const callStatus = String(form.get('callStatus') || 'Manual');
-    const startValue = String(form.get('callStartTime') || '');
-    const endValue = String(form.get('callEndTime') || '');
+    const callStatus = nativeCall?.callStatus || String(form.get('callStatus') || 'Manual');
+    const startValue = nativeCall?.callStartTime || String(form.get('callStartTime') || '');
+    const endValue = nativeCall?.callEndTime || String(form.get('callEndTime') || '');
     const payload = {
       callStatus,
       callSource: 'web-manual',
       callStartTime: startValue ? new Date(startValue).toISOString() : '',
       callEndTime: endValue ? new Date(endValue).toISOString() : '',
-      callDurationSeconds: callStatus === 'Connected' ? duration : 0,
+      callDurationSeconds: nativeCall ? nativeCall.callDurationSeconds : callStatus === 'Connected' ? duration : 0,
+      ...(activeSession ? { callSessionId: activeSession.callSessionId } : {}),
       disposition: String(form.get('disposition') || ''),
       remarks: String(form.get('remarks') || ''),
       followUpDate: String(form.get('followUpDate') || ''),
@@ -65,7 +221,9 @@ export default function Calls() {
     setBusy(true);
     try {
       await api.post(`/calling/my/leads/${callLead.id}/calls`, payload);
-      setCallLead(null); setDialed(false);
+      if (activeSession) postNativeCallMessage('completeManualSession', { callSessionId: activeSession.callSessionId });
+      setCallLead(null); setDialed(false); setActiveSession(null); setNativeCall(null); setSyncMessage('');
+      if (activeSession) pendingSessions.current.delete(activeSession.callSessionId);
       await Promise.all([leadsFetch.reload(), historyFetch.reload(), followUps.reload()]);
       toast('Call record and disposition saved.');
     } catch (e) { toast(errMsg(e), 'err'); }
@@ -75,13 +233,17 @@ export default function Calls() {
   const renderLead = (lead: Lead) => <div key={lead.id} className="card p-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h3 className="font-bold">{lead.companyName || lead.customerName}</h3><p className="text-sm text-slate-600">{lead.directorName || lead.customerName} · {lead.mobileNumber}</p><p className="mt-1 text-xs text-slate-500">{lead.natureOfBusiness || 'No business type'} · {lead.city || 'No city'}, {lead.state || 'No state'} · {lead.leadStatus}</p><p className="mt-1 text-xs text-slate-500">{lead.address || 'No address'}{lead.paidUpCapital ? ` · Paid-up capital: ${lead.paidUpCapital}` : ''}{lead.incorporationDate ? ` · Incorporated: ${lead.incorporationDate}` : ''}</p></div>
-      <button className="btn btn-primary" onClick={() => callNow(lead)}><FiPhone /> Call Now</button>
+      <button className="btn btn-primary" disabled={busy || !!activeSession} onClick={() => void callNow(lead)}><FiPhone /> Call Now</button>
     </div>
   </div>;
 
   return (
     <div className="space-y-4">
       <div><h1 className="text-2xl font-extrabold">Calls</h1><p className="mt-1 text-sm text-slate-500">Manage assigned campaigns, call leads, and follow-ups using your Android phone's SIM.</p></div>
+      {activeSession && !callLead && <section className="card flex flex-wrap items-center justify-between gap-3 border border-amber-200 bg-amber-50 p-4">
+        <div><p className="font-semibold text-amber-900">A call session needs attention.</p><p className="text-sm text-amber-800">{activeSession.lead.companyName || activeSession.lead.customerName} · {activeSession.customerNumber}</p></div>
+        <button className="btn btn-primary" onClick={() => setCallLead(activeSession.lead)}>Open call disposition</button>
+      </section>}
       {campaignsFetch.error && <ErrorBox text={campaignsFetch.error} onRetry={campaignsFetch.reload} />}
       {campaignsFetch.loading && !campaignsFetch.data ? <Skeleton className="h-20 w-full" /> : <>
         <section className="card p-4"><label className="label" htmlFor="calling-campaign">Campaign</label><select id="calling-campaign" className="input" value={campaignId} onChange={(event) => setCampaignId(event.target.value)}><option value="">Select an assigned campaign</option>{campaignsFetch.data?.items.map((campaign) => <option key={campaign.id || campaign._id} value={campaign.id || campaign._id}>{campaign.campaignName}</option>)}</select></section>
@@ -113,16 +275,20 @@ export default function Calls() {
 
       {callLead && <Modal title={`Call ${callLead.customerName}`} wide onClose={() => setCallLead(null)}>
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"><div><div className="font-bold">{callLead.mobileNumber}</div><div className="text-xs text-slate-500">{callLead.companyName || 'No company'}</div></div><button className="btn btn-primary" onClick={() => openDialer(callLead)}><FiPhoneCall /> Open Phone Dialer</button></div>
-          {!dialed && <p className="text-xs text-amber-700">This opens your phone dialer. The website does not mark the call answered or add a fake duration.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"><div><div className="font-bold">{callLead.mobileNumber}</div><div className="text-xs text-slate-500">{callLead.companyName || 'No company'}</div></div>{!nativeCall && <button type="button" className="btn btn-primary" onClick={() => openDialer(callLead)}><FiPhoneCall /> {dialed ? 'Open Phone Dialer Again' : 'Open Phone Dialer'}</button>}</div>
+          {syncMessage && <div className={`rounded-lg border px-3 py-2 text-sm ${nativeCall ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2"><span>{syncMessage}</span>{activeSession && nativeCallSyncSupported() && !nativeCall && <button type="button" className="font-semibold underline" onClick={() => postNativeCallMessage('retrySync', { callSessionId: activeSession.callSessionId })}>Retry Synchronization</button>}</div>
+          </div>}
+          {nativeCall?.phoneAccountId && <p className="text-xs text-slate-500">Android SIM/account: {nativeCall.phoneAccountId}</p>}
+          {!nativeCall && !dialed && !nativeCallSyncSupported() && <p className="text-xs text-amber-700">This browser cannot read Android call logs. Call from your SIM, then enter only the call information you can verify.</p>}
           <form className="space-y-3" onSubmit={saveCall}>
             <div className="grid gap-3 sm:grid-cols-2">
-              <div><label className="label">Call Status</label><select name="callStatus" className="input" defaultValue="Manual"><option value="Manual">Manual / Not verified</option><option value="Connected">Connected</option><option value="Not Answered">Not Answered</option><option value="Busy">Busy</option><option value="Missed">Missed</option><option value="Unknown">Unknown</option></select></div>
+              <div><label className="label">Call Status</label><select name="callStatus" className="input" defaultValue={nativeCall?.callStatus || 'Manual'} disabled={!!nativeCall}><option value="Manual">Manual / Not verified</option><option value="Connected">Connected</option><option value="Not Answered">Not Answered</option><option value="Busy">Busy</option><option value="Missed">Missed</option><option value="Unknown">Unknown</option></select></div>
               <div><label className="label">Disposition</label><select name="disposition" className="input" required defaultValue="" onChange={(event) => setFollowUpNeeded(['Call Back', 'Follow-up Required'].includes(event.target.value))}><option value="">Select disposition</option>{dispositions.data?.items.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}</select></div>
-              <div><label className="label">Actual Connected Duration (HH:MM:SS)</label><input name="duration" className="input" placeholder="00:02:45" pattern="\d{1,2}:\d{2}:\d{2}" /></div>
+              <div><label className="label">{nativeCall ? 'Android Call-Log Duration (HH:MM:SS)' : 'Connected Duration (HH:MM:SS)'}</label><input name="duration" className="input" placeholder="00:02:45" pattern="\d{1,2}:\d{2}:\d{2}" defaultValue={nativeCall ? durationText(nativeCall.callDurationSeconds) : ''} disabled={!!nativeCall} /></div>
               <div><label className="label">Next Action</label><input name="nextAction" className="input" maxLength={200} /></div>
-              <div><label className="label">Call Start Time</label><input name="callStartTime" type="datetime-local" className="input" /></div>
-              <div><label className="label">Call End Time</label><input name="callEndTime" type="datetime-local" className="input" /></div>
+              <div><label className="label">Call Start Time</label><input name="callStartTime" type="datetime-local" className="input" defaultValue={localDateTimeValue(nativeCall?.callStartTime || null)} readOnly={!!nativeCall} /></div>
+              <div><label className="label">Call End Time</label><input name="callEndTime" type="datetime-local" className="input" defaultValue={localDateTimeValue(nativeCall?.callEndTime || null)} readOnly={!!nativeCall} /></div>
             </div>
             <div><label className="label">Remarks</label><textarea name="remarks" className="input min-h-20" maxLength={2000} /></div>
             {followUpNeeded && <div className="grid gap-3 sm:grid-cols-2"><div><label className="label">Follow-up Date</label><input name="followUpDate" type="date" className="input" required /></div><div><label className="label">Follow-up Time</label><input name="followUpTime" type="time" className="input" required /></div></div>}

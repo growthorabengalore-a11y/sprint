@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { Campaign } from '../models/Campaign.js';
 import { CallingLead } from '../models/CallingLead.js';
@@ -22,6 +23,11 @@ const normalizeMobile = (value) => {
   if (digits.startsWith('91') && digits.length === 12) return `+${digits}`;
   if (/^[6-9]\d{9}$/.test(digits)) return `+91${digits}`;
   return '';
+};
+const sameIndianMobile = (left, right) => {
+  const a = normalizeMobile(left);
+  const b = normalizeMobile(right);
+  return !!a && !!b && a === b;
 };
 const bdeScope = (req) => {
   if (req.user.role === 'admin') return {};
@@ -296,6 +302,127 @@ r.get('/my/campaigns/:id/leads', wrap(async (req, res) => {
   res.json({ ok: true, items: items.map((lead) => ({ ...lead, id: String(lead._id) })), total, page, limit });
 }));
 
+// Create the server record before handing control to Android's dialer.
+r.post('/my/leads/:leadId/call-sessions', wrap(async (req, res) => {
+  if (req.user.role !== 'employee') throw new HttpError(403, 'BDE access required');
+  if (!isId(req.params.leadId)) throw new HttpError(404, 'Lead not found');
+  const { callInitiatedAt } = z.object({
+    callInitiatedAt: z.string().datetime({ offset: true }),
+  }).strict().parse(req.body);
+  const initiatedAt = new Date(callInitiatedAt);
+  if (Math.abs(Date.now() - initiatedAt.getTime()) > 30000) throw new HttpError(400, 'Call start time is outside the allowed window. Try again.');
+  const lead = await CallingLead.findOne({ _id: req.params.leadId, assignedBDE: req.user._id, ...scope(req) });
+  if (!lead) throw new HttpError(404, 'Lead not found or not assigned to you');
+  const settings = await getSettings();
+  const callSessionId = randomUUID();
+  const record = await CallRecord.create({
+    callSessionId,
+    callInitiatedAt: initiatedAt,
+    syncStatus: 'pending_call',
+    leadId: lead._id,
+    campaignId: lead.campaignId,
+    branchId: lead.branchId,
+    bdeId: req.user._id,
+    customerName: lead.customerName,
+    customerNumber: lead.mobileNumber,
+    callDate: localDateKey(initiatedAt, settings.timezone),
+    callStatus: 'Unknown',
+    callSource: 'web-manual',
+    disposition: '',
+  });
+  res.status(201).json({
+    ok: true,
+    session: {
+      id: String(record._id),
+      callSessionId,
+      leadId: String(lead._id),
+      customerNumber: lead.mobileNumber,
+      bdeId: String(req.user._id),
+      campaignId: String(lead.campaignId),
+      callInitiatedAt: initiatedAt.toISOString(),
+    },
+  });
+}));
+
+r.get('/my/call-sessions/pending', wrap(async (req, res) => {
+  if (req.user.role !== 'employee') throw new HttpError(403, 'BDE access required');
+  const items = await CallRecord.find({
+    bdeId: req.user._id,
+    ...scope(req),
+    syncStatus: { $in: ['pending_call', 'awaiting_disposition'] },
+  }).populate('leadId', 'customerName mobileNumber companyName directorName city state').sort({ callInitiatedAt: 1 }).limit(20).lean();
+  res.json({ ok: true, items: items.map((record) => ({
+    callSessionId: record.callSessionId,
+    lead: record.leadId ? {
+      id: String(record.leadId._id),
+      customerName: record.leadId.customerName,
+      mobileNumber: record.leadId.mobileNumber,
+      companyName: record.leadId.companyName,
+      directorName: record.leadId.directorName,
+      city: record.leadId.city,
+      state: record.leadId.state,
+      leadStatus: record.leadId.leadStatus,
+    } : null,
+    leadId: String(record.leadId?._id || record.leadId),
+    customerNumber: record.customerNumber,
+    bdeId: String(record.bdeId),
+    campaignId: String(record.campaignId),
+    callInitiatedAt: record.callInitiatedAt?.toISOString(),
+    syncStatus: record.syncStatus,
+    callStatus: record.callStatus,
+    callStartTime: record.callStartTime?.toISOString() || null,
+    callEndTime: record.callEndTime?.toISOString() || null,
+    callDurationSeconds: record.callDurationSeconds,
+    nativeCallEntryKey: record.nativeCallEntryKey,
+  })) });
+}));
+
+r.post('/my/call-sessions/:callSessionId/sync', wrap(async (req, res) => {
+  if (req.user.role !== 'employee') throw new HttpError(403, 'BDE access required');
+  const input = z.object({
+    nativeCallLogId: z.string().trim().min(1).max(100),
+    nativeCallEntryKey: z.string().trim().min(1).max(200),
+    nativeDeviceId: z.string().trim().min(1).max(100),
+    phoneNumber: z.string().trim().min(1).max(40),
+    nativeCallType: z.literal('OUTGOING'),
+    callStartedAt: z.string().datetime({ offset: true }),
+    durationSeconds: z.number().int().min(0).max(86400),
+    phoneAccountId: z.string().trim().max(200).nullable().optional(),
+  }).strict().parse(req.body);
+  const record = await CallRecord.findOne({
+    callSessionId: req.params.callSessionId,
+    bdeId: req.user._id,
+    ...scope(req),
+  });
+  if (!record) throw new HttpError(404, 'Pending call session not found');
+  if (!sameIndianMobile(record.customerNumber, input.phoneNumber)) throw new HttpError(409, 'Call number does not match this lead. The call was not linked.');
+  const callStartedAt = new Date(input.callStartedAt);
+  const initiatedAt = record.callInitiatedAt?.getTime();
+  if (!initiatedAt || callStartedAt.getTime() < initiatedAt - 15000 || callStartedAt.getTime() > initiatedAt + 5 * 60 * 1000) {
+    throw new HttpError(409, 'Call timestamp does not match the pending call session. The call was not linked.');
+  }
+  const duplicate = await CallRecord.findOne({ nativeCallEntryKey: input.nativeCallEntryKey }).select('callSessionId');
+  if (duplicate && duplicate.callSessionId !== record.callSessionId) throw new HttpError(409, 'This Android call-log entry was already synchronized.');
+  if (record.syncStatus !== 'pending_call') {
+    if (record.nativeCallEntryKey === input.nativeCallEntryKey) return res.json({ ok: true, call: record, alreadySynced: true });
+    throw new HttpError(409, 'This call session has already been synchronized.');
+  }
+  const settings = await getSettings();
+  record.nativeCallLogId = input.nativeCallLogId;
+  record.nativeCallEntryKey = input.nativeCallEntryKey;
+  record.nativeDeviceId = input.nativeDeviceId;
+  record.phoneAccountId = input.phoneAccountId || null;
+  record.callStartTime = callStartedAt;
+  record.callEndTime = input.durationSeconds > 0 ? new Date(callStartedAt.getTime() + input.durationSeconds * 1000) : null;
+  record.callDate = localDateKey(callStartedAt, settings.timezone);
+  record.callDurationSeconds = input.durationSeconds;
+  record.callStatus = input.durationSeconds > 0 ? 'Connected' : 'Unknown';
+  record.callSource = 'android-call-log';
+  record.syncStatus = 'awaiting_disposition';
+  await record.save();
+  res.json({ ok: true, call: record });
+}));
+
 // Save a call only after a BDE disposition is submitted. Web duration is never inferred.
 r.post('/my/leads/:leadId/calls', wrap(async (req, res) => {
   if (req.user.role !== 'employee') throw new HttpError(403, 'BDE access required');
@@ -306,6 +433,7 @@ r.post('/my/leads/:leadId/calls', wrap(async (req, res) => {
     callStartTime: z.string().datetime({ offset: true }).or(z.literal('')).optional(),
     callEndTime: z.string().datetime({ offset: true }).or(z.literal('')).optional(),
     callDurationSeconds: z.number().int().min(0).max(86400).nullable().optional(),
+    callSessionId: z.string().uuid().optional(),
     disposition: z.string().trim().min(1).max(100),
     remarks: z.string().trim().max(2000).default(''),
     followUpDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal('')).default(''),
@@ -316,25 +444,45 @@ r.post('/my/leads/:leadId/calls', wrap(async (req, res) => {
   if (!lead) throw new HttpError(404, 'Lead not found or not assigned to you');
   const settings = await getSettings();
   const callDate = localDateKey(new Date(), settings.timezone);
-  const record = await CallRecord.create({
-    leadId: lead._id,
-    campaignId: lead.campaignId,
-    branchId: lead.branchId,
-    bdeId: req.user._id,
-    customerName: lead.customerName,
-    customerNumber: lead.mobileNumber,
-    callDate,
-    callStartTime: input.callStartTime ? new Date(input.callStartTime) : null,
-    callEndTime: input.callEndTime ? new Date(input.callEndTime) : null,
-    callDurationSeconds: input.callStatus === 'Connected' ? (input.callDurationSeconds ?? null) : 0,
-    callStatus: input.callStatus,
-    callSource: input.callSource,
-    disposition: input.disposition,
-    remarks: input.remarks,
-    followUpDate: input.followUpDate || null,
-    followUpTime: input.followUpTime || null,
-    nextAction: input.nextAction,
-  });
+  let record;
+  if (input.callSessionId) {
+    record = await CallRecord.findOne({ callSessionId: input.callSessionId, leadId: lead._id, bdeId: req.user._id, ...scope(req) });
+    if (!record) throw new HttpError(404, 'Pending call session not found');
+    if (record.syncStatus === 'pending_call') {
+      record.callStartTime = input.callStartTime ? new Date(input.callStartTime) : null;
+      record.callEndTime = input.callEndTime ? new Date(input.callEndTime) : null;
+      record.callDurationSeconds = input.callStatus === 'Connected' ? (input.callDurationSeconds ?? null) : 0;
+      record.callStatus = input.callStatus;
+      record.callSource = 'web-manual';
+    }
+    record.syncStatus = 'complete';
+    record.disposition = input.disposition;
+    record.remarks = input.remarks;
+    record.followUpDate = input.followUpDate || null;
+    record.followUpTime = input.followUpTime || null;
+    record.nextAction = input.nextAction;
+    await record.save();
+  } else {
+    record = await CallRecord.create({
+      leadId: lead._id,
+      campaignId: lead.campaignId,
+      branchId: lead.branchId,
+      bdeId: req.user._id,
+      customerName: lead.customerName,
+      customerNumber: lead.mobileNumber,
+      callDate,
+      callStartTime: input.callStartTime ? new Date(input.callStartTime) : null,
+      callEndTime: input.callEndTime ? new Date(input.callEndTime) : null,
+      callDurationSeconds: input.callStatus === 'Connected' ? (input.callDurationSeconds ?? null) : 0,
+      callStatus: input.callStatus,
+      callSource: input.callSource,
+      disposition: input.disposition,
+      remarks: input.remarks,
+      followUpDate: input.followUpDate || null,
+      followUpTime: input.followUpTime || null,
+      nextAction: input.nextAction,
+    });
+  }
   lead.leadStatus = input.disposition;
   lead.nextFollowUpAt = input.followUpDate && input.followUpTime
     ? new Date(`${input.followUpDate}T${input.followUpTime}:00+05:30`)
@@ -348,7 +496,7 @@ r.get('/my/calls', wrap(async (req, res) => {
   if (req.user.role !== 'employee') throw new HttpError(403, 'BDE access required');
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(10, Number(req.query.limit) || 25));
-  const q = { bdeId: req.user._id, ...scope(req) };
+  const q = { bdeId: req.user._id, ...scope(req), syncStatus: { $ne: 'pending_call' } };
   if (req.query.from) q.callDate = { $gte: dateKey(String(req.query.from)) };
   if (req.query.to) q.callDate = { ...(q.callDate || {}), $lte: dateKey(String(req.query.to)) };
   if (req.query.campaignId && isId(String(req.query.campaignId))) q.campaignId = req.query.campaignId;
@@ -389,6 +537,7 @@ r.get('/reports', requireAdminPage('calling-reports'), wrap(async (req, res) => 
   if (req.query.campaignId && isId(String(req.query.campaignId))) q.campaignId = req.query.campaignId;
   if (req.query.bdeId && isId(String(req.query.bdeId))) q.bdeId = req.query.bdeId;
 
+  q.syncStatus = { $ne: 'pending_call' };
   const [campaigns, leads, calls] = await Promise.all([
     Campaign.countDocuments(scope(req)),
     CallingLead.countDocuments(scope(req)),
