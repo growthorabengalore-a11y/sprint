@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { FiPhone, FiPhoneCall, FiClock, FiCalendar } from 'react-icons/fi';
+import { FiPhoneCall, FiClock, FiCalendar } from 'react-icons/fi';
 import { api, errMsg } from '../../api';
 import { useFetch } from '../../components/useFetch';
 import { Empty, ErrorBox, Modal, Skeleton, toast } from '../../components/ui';
@@ -48,7 +48,7 @@ export default function Calls() {
   const [historyPage, setHistoryPage] = useState(1);
   const [historyFilters, setHistoryFilters] = useState({ search: '', from: '', to: '', disposition: '' });
   const [busy, setBusy] = useState(false);
-  const params = useMemo(() => ({ search }), [search]);
+  const params = useMemo(() => ({ search, status: 'Assigned', limit: 100 }), [search]);
   const leadsFetch = useFetch<{ items: Lead[]; total: number }>(campaignId ? `/calling/my/campaigns/${campaignId}/leads` : null, params);
   const historyParams = useMemo(() => ({ ...historyFilters, campaignId, page: historyPage, limit: 25 }), [historyFilters, historyPage, campaignId]);
   const historyFetch = useFetch<{ items: any[]; total: number; page: number; limit: number }>('/calling/my/calls', historyParams);
@@ -187,6 +187,7 @@ export default function Calls() {
         setDialed(false);
         setFollowUpNeeded(false);
         setSyncMessage('Automatic call-log sync requires the Growthora Android app. You can still call and enter the result manually.');
+        openDialer(lead);
       }
     } catch (e) { toast(errMsg(e), 'err'); }
     finally { setBusy(false); }
@@ -230,11 +231,10 @@ export default function Calls() {
     finally { setBusy(false); }
   };
 
-  const renderLead = (lead: Lead) => <div key={lead.id} className="card p-4">
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h3 className="font-bold">{lead.companyName || lead.customerName}</h3><p className="text-sm text-slate-600">{lead.directorName || lead.customerName} · {lead.mobileNumber}</p><p className="mt-1 text-xs text-slate-500">{lead.natureOfBusiness || 'No business type'} · {lead.city || 'No city'}, {lead.state || 'No state'} · {lead.leadStatus}</p><p className="mt-1 text-xs text-slate-500">{lead.address || 'No address'}{lead.paidUpCapital ? ` · Paid-up capital: ${lead.paidUpCapital}` : ''}{lead.incorporationDate ? ` · Incorporated: ${lead.incorporationDate}` : ''}</p></div>
-      <button className="btn btn-primary" disabled={busy || !!activeSession} onClick={() => void callNow(lead)}><FiPhone /> Call Now</button>
-    </div>
+  const queueLead = leadsFetch.data?.items[0] || null;
+  const renderLead = (lead: Lead) => <div key={lead.id} className="rounded-lg border border-slate-200 p-3">
+    <h3 className="font-semibold">{lead.companyName || lead.customerName}</h3>
+    <p className="text-sm text-slate-600">{lead.mobileNumber} · {lead.nextFollowUpAt ? new Date(lead.nextFollowUpAt).toLocaleString() : 'No follow-up time'}</p>
   </div>;
 
   return (
@@ -253,8 +253,32 @@ export default function Calls() {
         <section className="card p-2"><div className="flex flex-wrap gap-1">{(['leads', 'history', 'followups'] as const).map((item) => <button key={item} className={`rounded-lg px-3 py-2 text-sm font-semibold ${tab === item ? 'bg-crimson-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`} onClick={() => setTab(item)}>{item === 'leads' ? 'Assigned Leads' : item === 'history' ? 'Call History' : 'Follow-ups'}</button>)}</div></section>
         {tab === 'leads' && <>
           <div><label className="sr-only" htmlFor="lead-search">Search leads</label><input id="lead-search" className="input" placeholder="Search customer, mobile, or company" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
-          {leadsFetch.loading ? <Skeleton className="h-32 w-full" /> : leadsFetch.error ? <ErrorBox text={leadsFetch.error} onRetry={leadsFetch.reload} /> : <div className="grid gap-3">{leadsFetch.data?.items.map(renderLead)}</div>}
-          {!leadsFetch.loading && !leadsFetch.data?.items.length && <section className="card"><Empty text="No leads match this view." /></section>}
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(280px,1fr)]">
+            <section className="card p-4">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div><h2 className="font-bold">Next Contact</h2><p className="text-xs text-slate-500">{leadsFetch.data?.total || 0} assigned lead{leadsFetch.data?.total === 1 ? '' : 's'} remaining · {historyFetch.data?.total || 0} calls logged</p></div>
+                {queueLead && !leadsFetch.loading && !leadsFetch.error && <button className="btn !bg-emerald-600 !text-white hover:!bg-emerald-700" disabled={busy || !!activeSession} onClick={() => void callNow(queueLead)}><FiPhoneCall /> Dial Now</button>}
+              </div>
+              {leadsFetch.loading ? <Skeleton className="h-48 w-full" /> : leadsFetch.error ? <ErrorBox text={leadsFetch.error} onRetry={leadsFetch.reload} /> : queueLead ? (
+                <div className="space-y-3">
+                  <div><h3 className="text-xl font-bold">{queueLead.companyName || queueLead.customerName}</h3><p className="text-sm text-slate-600">{queueLead.customerName}{queueLead.directorName ? ` · Director: ${queueLead.directorName}` : ''}</p></div>
+                  <p className="text-lg font-semibold text-emerald-700">{queueLead.mobileNumber}</p>
+                  <dl className="grid gap-3 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-2">
+                    <div><dt className="text-xs text-slate-500">Nature of Business</dt><dd>{queueLead.natureOfBusiness || '—'}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Email</dt><dd>{queueLead.email || '—'}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Paid-up Capital</dt><dd>{queueLead.paidUpCapital || '—'}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Incorporated</dt><dd>{queueLead.incorporationDate || '—'}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Location</dt><dd>{[queueLead.city, queueLead.state].filter(Boolean).join(', ') || '—'}</dd></div>
+                    <div className="sm:col-span-2"><dt className="text-xs text-slate-500">Address</dt><dd>{queueLead.address || '—'}</dd></div>
+                  </dl>
+                </div>
+              ) : <Empty text={search ? 'No pending leads match your search.' : 'All assigned leads have been dispositioned. Check Follow-ups or wait for more assignments.'} />}
+            </section>
+            <aside className="card p-4">
+              <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3"><h2 className="font-bold">Recent Call History</h2><button className="text-sm font-semibold text-crimson-700 underline" onClick={() => setTab('history')}>View all</button></div>
+              {historyFetch.loading ? <Skeleton className="h-24 w-full" /> : historyFetch.error ? <ErrorBox text={historyFetch.error} onRetry={historyFetch.reload} /> : historyFetch.data?.items.length ? <div className="space-y-2">{historyFetch.data.items.slice(0, 6).map((call: any) => <div key={call._id} className="rounded-lg border border-slate-100 p-3"><div className="flex items-start justify-between gap-2"><p className="font-semibold">{call.customerName}</p><span className="text-xs text-slate-500">{durationText(call.callDurationSeconds)}</span></div><p className="text-xs text-slate-600">{call.disposition || call.callStatus} · {call.callDate}</p></div>)}</div> : <Empty text="No calls recorded for this campaign yet." />}
+            </aside>
+          </div>
         </>}
         {tab === 'history' && <section className="space-y-3">
           <div className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">

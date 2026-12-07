@@ -197,7 +197,23 @@ export default function CampaignManagement() {
       const { data } = await api.post(`/calling/campaigns/${selectedId}/assign`, { leadIds: selectedLeads, bdeIds, method: assignmentMethod });
       setAssignment(false); setSelectedLeads([]); setBdeIds([]);
       await leadsFetch.reload();
-      toast(`${data.assigned} assigned; ${data.unchanged} unchanged${data.skipped ? `; ${data.skipped} converted/Do Not Call lead${data.skipped === 1 ? '' : 's'} skipped` : ''}.`);
+      const distribution = (data.distribution || []).map((item: { name: string; leads: number }) => `${item.name}: ${item.leads}`).join(', ');
+      toast(`${data.assigned} assigned; ${data.unchanged} unchanged${data.skipped ? `; ${data.skipped} converted/Do Not Call lead${data.skipped === 1 ? '' : 's'} skipped` : ''}.${distribution ? ` Distribution — ${distribution}.` : ''}`);
+    } catch (e) { toast(errMsg(e), 'err'); }
+    finally { setBusy(false); }
+  };
+
+  const selectAllCampaignLeads = async () => {
+    if (!selectedId) return;
+    if (leadsFetch.data && selectedLeads.length === leadsFetch.data.total) {
+      setSelectedLeads([]);
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await api.get(`/calling/campaigns/${selectedId}/leads`, { params: { idsOnly: 'true' } });
+      setSelectedLeads((data.items || []).map((lead: { id: string }) => lead.id));
+      toast(`${data.total} leads selected across this campaign.`);
     } catch (e) { toast(errMsg(e), 'err'); }
     finally { setBusy(false); }
   };
@@ -227,6 +243,7 @@ export default function CampaignManagement() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
             <div><h2 className="font-bold">{selected.campaignName}</h2><p className="text-xs text-slate-500">{selected.startDate} to {selected.endDate} · {selected.status}</p></div>
             <div className="flex gap-2">
+              <button className="btn btn-ghost !px-3 text-xs" disabled={busy || !leadsFetch.data?.total} onClick={() => void selectAllCampaignLeads()}>{leadsFetch.data && selectedLeads.length === leadsFetch.data.total && leadsFetch.data.total ? 'Clear Selection' : 'Select All Leads'}</button>
               <button className="btn btn-ghost !px-3 text-xs" onClick={() => setUpload(true)}><FiUpload /> Upload Excel</button>
               <button className="btn btn-primary !px-3 text-xs" disabled={!selectedLeads.length || busy} onClick={() => setAssignment(true)}><FiUsers /> Assign BDE{selectedLeads.length ? ` (${selectedLeads.length})` : ''}</button>
               <button aria-label="Edit campaign" className="btn btn-ghost !px-3 text-xs" onClick={() => setCampaignEditor({ campaign: selected })}><FiEdit2 /></button>

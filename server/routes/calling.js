@@ -177,6 +177,10 @@ r.get('/campaigns/:id/leads', requireAdminPage('campaign-management'), wrap(asyn
     const rx = new RegExp(String(req.query.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     q.$or = [{ customerName: rx }, { directorName: rx }, { mobileNumber: rx }, { companyName: rx }, { email: rx }, { state: rx }, { city: rx }, { address: rx }];
   }
+  if (req.query.idsOnly === 'true') {
+    const items = await CallingLead.find(q).select('_id').lean();
+    return res.json({ ok: true, items: items.map((lead) => ({ id: String(lead._id) })), total: items.length });
+  }
   const [items, total] = await Promise.all([
     CallingLead.find(q).populate('assignedBDE', 'name employeeId').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     CallingLead.countDocuments(q),
@@ -213,9 +217,11 @@ r.post('/campaigns/:id/assign', requireAdminPage('campaign-management'), wrap(as
   leads.sort((left, right) => selectedLeadOrder.get(String(left._id)) - selectedLeadOrder.get(String(right._id)));
   const eligibleLeads = leads.filter((lead) => !['Converted', 'Do Not Call'].includes(lead.leadStatus));
   const assignments = [];
+  const distributionCounts = new Map(orderedBdes.map((bde) => [String(bde._id), 0]));
   for (let index = 0; index < eligibleLeads.length; index++) {
     const lead = eligibleLeads[index];
     const bde = input.method === 'automatic' ? orderedBdes[index % orderedBdes.length] : orderedBdes[0];
+    distributionCounts.set(String(bde._id), distributionCounts.get(String(bde._id)) + 1);
     const previous = lead.assignedBDE;
     if (String(previous || '') !== String(bde._id)) {
       assignments.push({
@@ -236,7 +242,18 @@ r.post('/campaigns/:id/assign', requireAdminPage('campaign-management'), wrap(as
     await CallingAssignment.insertMany(assignments);
   }
   audit(req, 'calling_leads_assign', String(campaign._id), { leadCount: leads.length, bdeCount: bdes.length, method: input.method });
-  res.json({ ok: true, assigned: assignments.length, unchanged: eligibleLeads.length - assignments.length, skipped: leads.length - eligibleLeads.length });
+  res.json({
+    ok: true,
+    assigned: assignments.length,
+    unchanged: eligibleLeads.length - assignments.length,
+    skipped: leads.length - eligibleLeads.length,
+    distribution: orderedBdes.map((bde) => ({
+      bdeId: String(bde._id),
+      name: bde.name,
+      employeeId: bde.employeeId,
+      leads: distributionCounts.get(String(bde._id)),
+    })),
+  });
 }));
 
 r.get('/campaigns/:id/assignments', requireAdminPage('campaign-management'), wrap(async (req, res) => {
