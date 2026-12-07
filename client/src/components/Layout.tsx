@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { FiGrid, FiUsers, FiFileText, FiTrendingUp, FiClock, FiCalendar, FiSettings, FiLogOut, FiMenu, FiX, FiHome, FiEdit3, FiCamera, FiBriefcase, FiSearch, FiTarget, FiUserPlus, FiList, FiAward, FiGift } from 'react-icons/fi';
+import { FiGrid, FiUsers, FiFileText, FiTrendingUp, FiClock, FiCalendar, FiSettings, FiLogOut, FiMenu, FiX, FiHome, FiEdit3, FiCamera, FiBriefcase, FiSearch, FiTarget, FiUserPlus, FiList, FiAward, FiGift, FiPhone, FiPhoneCall } from 'react-icons/fi';
 import { useAuth } from '../auth';
 
 const adminNav = [
@@ -11,11 +11,13 @@ const adminNav = [
   { to: '/admin/team-performance', key: 'team-performance', label: 'Team Performance', icon: FiAward },
   { to: '/admin/greater-rewards', key: 'greater-rewards', label: 'Greater Rewards Plan', icon: FiGift },
   { to: '/admin/leads', key: 'leads', label: 'Leads Management', icon: FiUserPlus },
+  { to: '/admin/campaign-management', key: 'campaign-management', label: 'Campaign Management', icon: FiPhone },
+  { to: '/admin/calling-reports', key: 'calling-reports', label: 'Calling Reports', icon: FiPhoneCall },
   { to: '/admin/attendance', key: 'attendance', label: 'Attendance Dashboard', icon: FiClock }, { to: '/admin/attendance-reports', key: 'attendance-reports', label: 'Attendance Reports', icon: FiCalendar },
   { to: '/admin/settings', key: 'settings', label: 'Settings', icon: FiSettings },
   { to: '/admin/roles', key: 'roles', label: 'Roles Creation', icon: FiUserPlus },
 ];
-const empNav = [{ to: '/app', label: 'Home', icon: FiHome, end: true }, { to: '/app/attendance', label: 'Take Attendance', icon: FiCamera }, { to: '/app/sprint', key: 'sprint', label: 'Update Sprint', icon: FiEdit3 }, { to: '/app/lead-updates', label: 'Lead Updates', icon: FiList }];
+const empNav = [{ to: '/app', label: 'Home', icon: FiHome, end: true }, { to: '/app/attendance', label: 'Take Attendance', icon: FiCamera }, { to: '/app/sprint', key: 'sprint', label: 'Update Sprint', icon: FiEdit3 }, { to: '/app/lead-updates', label: 'Lead Updates', icon: FiList }, { to: '/app/calls', label: 'Calls', icon: FiPhone }];
 
 export default function Layout({ kind }: { kind: 'admin' | 'employee' }) {
   const [open, setOpen] = useState(false);

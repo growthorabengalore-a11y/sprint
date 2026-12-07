@@ -7,6 +7,7 @@ const pages = [
   ['dashboard', 'Dashboard'], ['champs', 'Champs'], ['sprint-reports', 'Sprint Reports'], ['performance', 'Performance Reports'],
   ['attendance', 'Attendance Dashboard'], ['attendance-reports', 'Attendance Reports'], ['clients', 'Clients'],
   ['client-data', 'Client Data'], ['team-target', 'Team Leader Target'], ['team-performance', 'Team Performance'], ['greater-rewards', 'Greater Rewards Plan'], ['leads', 'Leads Management'], ['settings', 'Settings'],
+  ['campaign-management', 'Campaign Management'], ['calling-reports', 'Calling Reports'],
 ];
 
 export default function RolesCreation() {

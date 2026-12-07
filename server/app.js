@@ -17,6 +17,7 @@ import leads from './routes/leads.js';
 import employeeLeadUpdates from './routes/employeeLeadUpdates.js';
 import greaterRewards from './routes/greaterRewards.js';
 import roles from './routes/roles.js';
+import calling from './routes/calling.js';
 
 export function createApp() {
   const app = express();
@@ -30,7 +31,7 @@ export function createApp() {
     },
   }));
   app.use(cors({ origin: env.frontendUrl, credentials: false }));
-  app.use(express.json({ limit: '200kb' }));
+  app.use(express.json({ limit: '10mb' }));
   app.use(rateLimit({ windowMs: 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false }));
   // NOTE: uploads/ is deliberately NOT served statically. Images go through an authorized route only.
   app.get('/api/health', (_q, r) => r.json({ ok: true }));
@@ -47,6 +48,7 @@ export function createApp() {
   app.use('/api/leads', leads);
   app.use('/api/lead-updates', employeeLeadUpdates);
   app.use('/api/greater-rewards', greaterRewards);
+  app.use('/api/calling', calling);
   app.use((_q, _r, next) => next(Object.assign(new Error('Not found'), { status: 404 })));
   app.use(errorHandler);
   return app;

@@ -24,6 +24,9 @@ import Attendance from './pages/employee/Attendance';
 import Landing from './pages/Landing';
 import ClientIntake from './pages/ClientIntake';
 import RolesCreation from './pages/admin/RolesCreation';
+import CampaignManagement from './pages/admin/CampaignManagement';
+import CallingReports from './pages/admin/CallingReports';
+import Calls from './pages/employee/Calls';
 
 function Guard({ role, children }: { role: 'admin' | 'employee'; children: JSX.Element }) {
   const { user, loading } = useAuth();
@@ -40,6 +43,8 @@ const pagePaths: Record<string, string> = {
   'client-data': '/admin/client-data', 'team-target': '/admin/team-target', leads: '/admin/leads', settings: '/admin/settings',
   'team-performance': '/admin/team-performance',
   'greater-rewards': '/admin/greater-rewards',
+  'campaign-management': '/admin/campaign-management',
+  'calling-reports': '/admin/calling-reports',
 };
 function AdminPageAccess({ page, children }: { page: string; children: JSX.Element }) {
   const { user } = useAuth();
@@ -82,6 +87,8 @@ export default function App() {
           <Route path="team-performance" element={<AdminPageAccess page="team-performance"><TeamPerformance /></AdminPageAccess>} />
           <Route path="greater-rewards" element={<AdminPageAccess page="greater-rewards"><GreaterRewards /></AdminPageAccess>} />
           <Route path="leads" element={<AdminPageAccess page="leads"><LeadsCRM /></AdminPageAccess>} />
+          <Route path="campaign-management" element={<AdminPageAccess page="campaign-management"><CampaignManagement /></AdminPageAccess>} />
+          <Route path="calling-reports" element={<AdminPageAccess page="calling-reports"><CallingReports /></AdminPageAccess>} />
           <Route path="roles" element={<AdminPageAccess page="roles"><RolesCreation /></AdminPageAccess>} />
         </Route>
         <Route path="/app" element={<Guard role="employee"><Layout kind="employee" /></Guard>}>
@@ -89,6 +96,7 @@ export default function App() {
           <Route path="sprint" element={<Sprint />} />
           <Route path="attendance" element={<Attendance />} />
           <Route path="lead-updates" element={<LeadUpdates />} />
+          <Route path="calls" element={<Calls />} />
         </Route>
         <Route path="*" element={<Navigate to="/landing" replace />} />
       </Routes>
