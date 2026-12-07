@@ -243,7 +243,7 @@ export default function CampaignManagement() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
             <div><h2 className="font-bold">{selected.campaignName}</h2><p className="text-xs text-slate-500">{selected.startDate} to {selected.endDate} · {selected.status}</p></div>
             <div className="flex gap-2">
-              <button className="btn btn-ghost !px-3 text-xs" disabled={busy || !leadsFetch.data?.total} onClick={() => void selectAllCampaignLeads()}>{leadsFetch.data && selectedLeads.length === leadsFetch.data.total && leadsFetch.data.total ? 'Clear Selection' : 'Select All Leads'}</button>
+              <button className="btn btn-ghost !px-3 text-xs" disabled={busy || !leadsFetch.data?.total} onClick={() => selectedLeads.length ? setSelectedLeads([]) : void selectAllCampaignLeads()}>{selectedLeads.length ? 'Clear Selection' : 'Select All Leads'}</button>
               <button className="btn btn-ghost !px-3 text-xs" onClick={() => setUpload(true)}><FiUpload /> Upload Excel</button>
               <button className="btn btn-primary !px-3 text-xs" disabled={!selectedLeads.length || busy} onClick={() => setAssignment(true)}><FiUsers /> Assign BDE{selectedLeads.length ? ` (${selectedLeads.length})` : ''}</button>
               <button aria-label="Edit campaign" className="btn btn-ghost !px-3 text-xs" onClick={() => setCampaignEditor({ campaign: selected })}><FiEdit2 /></button>
@@ -252,13 +252,7 @@ export default function CampaignManagement() {
           </div>
           {leadsFetch.loading ? <Skeleton className="m-4 h-24 w-full" /> : leadsFetch.error ? <ErrorBox text={leadsFetch.error} onRetry={leadsFetch.reload} /> : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1500px]"><thead><tr><th className="th"><input type="checkbox" aria-label="Select all leads on this page" checked={!!leadsFetch.data?.items.length && leadsFetch.data.items.every((lead) => selectedLeads.includes(lead.id))} onChange={(event) => {
-                const checked = event.target.checked;
-                const visibleIds = (leadsFetch.data?.items || []).map((lead) => lead.id);
-                setSelectedLeads((current) => checked
-                  ? [...new Set([...current, ...visibleIds])]
-                  : current.filter((id) => !visibleIds.includes(id)));
-              }} /></th>{['Director / Customer', 'Mobile Number', 'Company Name', 'Director Name', 'Paid Up Capital', 'Date of Incorporation', 'Nature of Business', 'Email', 'State', 'City', 'Address', 'Campaign', 'Assigned BDE', 'Lead Status'].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+              <table className="w-full min-w-[1500px]"><thead><tr><th className="th"><input type="checkbox" aria-label="Select all leads in this campaign" title="Select all leads across every page" disabled={busy || !leadsFetch.data?.total} checked={!!leadsFetch.data?.total && selectedLeads.length === leadsFetch.data.total} onChange={() => void selectAllCampaignLeads()} /></th>{['Director / Customer', 'Mobile Number', 'Company Name', 'Director Name', 'Paid Up Capital', 'Date of Incorporation', 'Nature of Business', 'Email', 'State', 'City', 'Address', 'Campaign', 'Assigned BDE', 'Lead Status'].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
                 <tbody>{(leadsFetch.data?.items || []).map((lead) => <tr key={lead.id}>
                   <td className="td"><input type="checkbox" checked={selectedLeads.includes(lead.id)} onChange={(event) => setSelectedLeads((current) => event.target.checked ? [...current, lead.id] : current.filter((id) => id !== lead.id))} /></td>
                   <td className="td font-semibold">{lead.customerName || lead.directorName || '—'}</td><td className="td">{lead.mobileNumber}</td><td className="td">{lead.companyName || '—'}</td><td className="td">{lead.directorName || '—'}</td><td className="td">{lead.paidUpCapital || '—'}</td><td className="td">{lead.incorporationDate || '—'}</td><td className="td">{lead.natureOfBusiness || '—'}</td><td className="td">{lead.email || '—'}</td><td className="td">{lead.state || '—'}</td><td className="td">{lead.city || '—'}</td><td className="td">{lead.address || '—'}</td><td className="td">{selected.campaignName}</td><td className="td">{lead.assignedBDE ? `${lead.assignedBDE.name} (${lead.assignedBDE.employeeId})` : 'Unassigned'}</td><td className="td">{lead.leadStatus}</td>
@@ -267,6 +261,14 @@ export default function CampaignManagement() {
               {!leadsFetch.data?.items?.length && <Empty text="No leads uploaded for this campaign." />}
             </div>
           )}
+          {leadsFetch.data && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+            <p className="text-sm text-slate-600">Showing {leadsFetch.data.total ? (page - 1) * 25 + 1 : 0}–{Math.min(page * 25, leadsFetch.data.total)} of {leadsFetch.data.total} leads · {selectedLeads.length} selected</p>
+            <div className="flex items-center gap-2">
+              <button className="btn btn-ghost !px-3 text-xs" disabled={page <= 1 || leadsFetch.loading} onClick={() => setPage((current) => current - 1)}>Previous</button>
+              <span className="text-sm text-slate-600">Page {page} of {Math.max(1, Math.ceil(leadsFetch.data.total / 25))}</span>
+              <button className="btn btn-ghost !px-3 text-xs" disabled={page * 25 >= leadsFetch.data.total || leadsFetch.loading} onClick={() => setPage((current) => current + 1)}>Next</button>
+            </div>
+          </div>}
         </section>
       )}
 
