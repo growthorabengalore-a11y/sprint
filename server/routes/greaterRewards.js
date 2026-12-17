@@ -44,7 +44,7 @@ async function findTeam(req, id) {
   return team;
 }
 
-function safeTeam(team, from, to) {
+export function safeTeam(team, from, to) {
   const weeklyTarget = targetForTeamName(team.teamName) ?? team.weeklyTarget;
   const mondayOf = (dateKey) => {
     const date = new Date(`${dateKey}T00:00:00.000Z`);
@@ -52,10 +52,14 @@ function safeTeam(team, from, to) {
     return date;
   };
   const weekStartKey = to ? mondayOf(to).toISOString().slice(0, 10) : null;
+  const monthStartKey = to ? `${to.slice(0, 7)}-01` : null;
   const members = team.members.map((member) => {
     const memberWeeklyTarget = member.weeklyTarget ?? weeklyTarget;
     const payments = member.payments.filter((payment) => (!from || payment.dateKey >= from) && (!to || payment.dateKey <= to));
-    const archived = payments.reduce((total, payment) => total + payment.amount, 0);
+    const archivedPayments = monthStartKey
+      ? member.payments.filter((payment) => payment.dateKey >= monthStartKey && payment.dateKey <= to)
+      : payments;
+    const archived = archivedPayments.reduce((total, payment) => total + payment.amount, 0);
     const weeklyArchived = weekStartKey
       ? payments.filter((payment) => payment.dateKey >= weekStartKey).reduce((total, payment) => total + payment.amount, 0)
       : 0;
