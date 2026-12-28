@@ -18,6 +18,7 @@ import employeeLeadUpdates from './routes/employeeLeadUpdates.js';
 import greaterRewards from './routes/greaterRewards.js';
 import roles from './routes/roles.js';
 import calling from './routes/calling.js';
+import employeeMeetings from './routes/employeeMeetings.js';
 
 export function createApp() {
   const app = express();
@@ -49,6 +50,7 @@ export function createApp() {
   app.use('/api/lead-updates', employeeLeadUpdates);
   app.use('/api/greater-rewards', greaterRewards);
   app.use('/api/calling', calling);
+  app.use('/api/employee-meetings', employeeMeetings);
   app.use((_q, _r, next) => next(Object.assign(new Error('Not found'), { status: 404 })));
   app.use(errorHandler);
   return app;
