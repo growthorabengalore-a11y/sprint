@@ -48,7 +48,7 @@ Employees submit one client lead at a time from **Lead Updates**, including clie
 
 ## Employee meeting time management
 
-Employees can record G-Meet, physical, conference, and company meetings from **Update Meet Times**, with the meeting date, start/end time, company, client, and BDE attendees. Meeting duration is calculated automatically; employees can edit their own entries for one hour after submission. Admins can review meetings by date range from **Employees Time Management** and download a PNG report with the employee and attendee names, meeting type, times, duration, company, and client. HR and Operations accounts need the **Employees Time Management** page permission to access the report.
+Employees can record G-Meet, physical, conference, and company meetings from **Update Meet Times**, with the meeting date, start/end time, company, client, and attendee names entered as a comma-separated list. Meeting duration is calculated automatically; employees can edit their own entries for one hour after submission. Admins can review meetings by date range from **Employees Time Management** and download a PNG report with employee and attendee names (without employee IDs), meeting type, times, duration, company, and client. HR and Operations accounts need the **Employees Time Management** page permission to access the report.
 
 ## Team leader targets
 

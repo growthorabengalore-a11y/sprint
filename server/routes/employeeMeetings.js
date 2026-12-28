@@ -13,14 +13,14 @@ const emp = [requireAuth, blockIfMustChange, requireRole('employee')];
 const validDate = (value) => isValidDateKey(value)
   && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
 const timeSchema = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'Use a valid 24-hour time');
-const meetingInput = z.object({
+export const meetingInput = z.object({
   dateKey: z.string().refine(validDate, 'Enter a valid meeting date'),
   meetingType: z.enum(['G-Meet', 'Physical Meet', 'Conference', 'Company Meeting']),
   fromTime: timeSchema,
   toTime: timeSchema,
   companyName: z.string().trim().min(1).max(150),
   clientName: z.string().trim().min(1).max(100),
-  attendeeIds: z.array(z.string().regex(/^[a-f\d]{24}$/i)).max(50),
+  attendeeNames: z.array(z.string().trim().min(1).max(100)).max(50),
 }).strict();
 
 export const meetingDurationMinutes = (fromTime, toTime) => {
@@ -57,24 +57,13 @@ const toView = (meeting, now = new Date()) => ({
   companyName: meeting.companyName,
   clientName: meeting.clientName,
   submittedBy: meeting.submittedBy,
-  attendees: meeting.attendees || [],
+  attendees: meeting.attendeeNames !== undefined
+    ? meeting.attendeeNames
+    : (meeting.attendees || []).map((person) => typeof person === 'string' ? person : person?.name).filter(Boolean),
   createdAt: meeting.createdAt,
   editableUntil: new Date(new Date(meeting.createdAt).getTime() + editWindowMs).toISOString(),
   editable: isEmployeeMeetingEditable(meeting, now),
 });
-
-async function validateAttendees(attendeeIds, req) {
-  const ids = [...new Set(attendeeIds)];
-  const users = await User.find({
-    _id: { $in: ids },
-    ...employeeScope(req),
-    archived: false,
-    isActive: true,
-    jobRole: /^BDE$/i,
-  }).select('_id');
-  if (users.length !== ids.length) throw new HttpError(400, 'One or more selected attendees are unavailable');
-  return [...new Set([...ids, String(req.user._id)])];
-}
 
 r.get('/attendees', ...emp, wrap(async (req, res) => {
   const items = await User.find({
@@ -96,10 +85,10 @@ r.post('/', ...emp, wrap(async (req, res) => {
   const input = meetingInput.parse(req.body);
   await ensureMeetingDateIsNotFuture(input.dateKey);
   const durationMinutes = meetingDurationMinutes(input.fromTime, input.toTime);
-  const attendees = await validateAttendees(input.attendeeIds, req);
   const meeting = await EmployeeMeeting.create({
     submittedBy: req.user._id,
-    attendees,
+    attendees: [],
+    attendeeNames: input.attendeeNames,
     dateKey: input.dateKey,
     meetingType: input.meetingType,
     fromTime: input.fromTime,
@@ -110,8 +99,8 @@ r.post('/', ...emp, wrap(async (req, res) => {
   });
   audit(req, 'employee_meeting_create', String(meeting._id), { dateKey: meeting.dateKey, meetingType: meeting.meetingType });
   const saved = await EmployeeMeeting.findById(meeting._id)
-    .populate('submittedBy', 'name employeeId')
-    .populate('attendees', 'name employeeId')
+    .populate('submittedBy', 'name')
+    .populate('attendees', 'name')
     .lean();
   res.status(201).json({ ok: true, item: toView(saved) });
 }));
@@ -120,7 +109,6 @@ r.put('/:id', ...emp, wrap(async (req, res) => {
   const input = meetingInput.parse(req.body);
   await ensureMeetingDateIsNotFuture(input.dateKey);
   const durationMinutes = meetingDurationMinutes(input.fromTime, input.toTime);
-  const attendees = await validateAttendees(input.attendeeIds, req);
   const now = new Date();
   const meeting = await EmployeeMeeting.findOneAndUpdate({
     _id: req.params.id,
@@ -128,7 +116,8 @@ r.put('/:id', ...emp, wrap(async (req, res) => {
     createdAt: { $gte: new Date(now.getTime() - editWindowMs), $lte: now },
   }, {
     $set: {
-      attendees,
+      attendees: [],
+      attendeeNames: input.attendeeNames,
       dateKey: input.dateKey,
       meetingType: input.meetingType,
       fromTime: input.fromTime,
@@ -138,8 +127,8 @@ r.put('/:id', ...emp, wrap(async (req, res) => {
       clientName: input.clientName,
     },
   }, { new: true, runValidators: true })
-    .populate('submittedBy', 'name employeeId')
-    .populate('attendees', 'name employeeId')
+    .populate('submittedBy', 'name')
+    .populate('attendees', 'name')
     .lean();
   if (!meeting) {
     const existing = await EmployeeMeeting.findOne({ _id: req.params.id, submittedBy: req.user._id }).select('createdAt');
@@ -161,8 +150,8 @@ r.get('/admin', requireAuth, requireAdminPage('meeting-times'), wrap(async (req,
     submittedBy: { $in: employees.map((employee) => employee._id) },
     dateKey: { $gte: from, $lte: to },
   }).sort({ dateKey: -1, fromTime: 1, createdAt: 1 })
-    .populate('submittedBy', 'name employeeId')
-    .populate('attendees', 'name employeeId')
+    .populate('submittedBy', 'name')
+    .populate('attendees', 'name')
     .lean();
   res.json({ ok: true, from, to, items: items.map((item) => toView(item)) });
 }));

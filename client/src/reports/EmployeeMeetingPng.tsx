@@ -1,7 +1,7 @@
 import { forwardRef } from 'react';
 import { fmtDate, fmtMinutes, nowStamp } from '../utils/format';
 
-type Person = { name: string; employeeId: string };
+type Person = { name: string };
 type Meeting = {
   id: string;
   dateKey: string;
@@ -12,7 +12,7 @@ type Meeting = {
   companyName: string;
   clientName: string;
   submittedBy: Person | null;
-  attendees: Person[];
+  attendees: string[];
 };
 const cell: React.CSSProperties = { border: '1px solid #cfd6e4', padding: '7px 9px', fontSize: 13, verticalAlign: 'top' };
 
@@ -27,8 +27,8 @@ const EmployeeMeetingPng = forwardRef<HTMLDivElement, { from: string; to: string
       <tbody>{items.map((item) => <tr key={item.id}>
         <td style={cell}>{fmtDate(item.dateKey)}</td><td style={cell}>{item.meetingType}</td><td style={cell}>{item.fromTime}</td><td style={cell}>{item.toTime}</td>
         <td style={cell}>{fmtMinutes(item.durationMinutes)}</td><td style={cell}>{item.companyName}</td><td style={cell}>{item.clientName}</td>
-        <td style={cell}>{item.submittedBy?.name || '—'}{item.submittedBy?.employeeId ? ` (${item.submittedBy.employeeId})` : ''}</td>
-        <td style={cell}>{item.attendees.map((person) => `${person.name} (${person.employeeId})`).join(', ') || '—'}</td>
+        <td style={cell}>{item.submittedBy?.name || '—'}</td>
+        <td style={cell}>{item.attendees.join(', ') || '—'}</td>
       </tr>)}</tbody>
     </table>
     <div style={{ padding: '4px 14px 12px', fontSize: 12, color: '#667' }}>Generated: {nowStamp()} (IST)</div>
