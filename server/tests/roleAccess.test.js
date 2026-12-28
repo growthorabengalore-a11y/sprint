@@ -38,6 +38,13 @@ test('team performance page access follows the assigned admin-page permissions',
   assert.equal(access(requireAdminPage('team-performance'), { role: 'operations', pagePermissions: [] }).error.status, 403);
 });
 
+test('employee meeting report access follows the assigned admin-page permissions', () => {
+  assert.equal(access(requireAdminPage('meeting-times'), { role: 'admin' }).passed, true);
+  assert.equal(access(requireAdminPage('meeting-times'), { role: 'branchAdmin' }).passed, true);
+  assert.equal(access(requireAdminPage('meeting-times'), { role: 'hr', pagePermissions: ['meeting-times'] }).passed, true);
+  assert.equal(access(requireAdminPage('meeting-times'), { role: 'operations', pagePermissions: [] }).error.status, 403);
+});
+
 test('new admin accounts must change their password before using admin APIs', () => {
   const branchAdmin = { role: 'branchAdmin', mustChangePassword: true };
   assert.equal(access(requireAdminPage('champs'), branchAdmin).error.extra.code, 'MUST_CHANGE_PASSWORD');

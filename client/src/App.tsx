@@ -27,6 +27,8 @@ import RolesCreation from './pages/admin/RolesCreation';
 import CampaignManagement from './pages/admin/CampaignManagement';
 import CallingReports from './pages/admin/CallingReports';
 import Calls from './pages/employee/Calls';
+import EmployeeMeetingTimes from './pages/employee/MeetingTimes';
+import AdminMeetingTimes from './pages/admin/MeetingTimes';
 
 function Guard({ role, children }: { role: 'admin' | 'employee'; children: JSX.Element }) {
   const { user, loading } = useAuth();
@@ -42,7 +44,7 @@ const pagePaths: Record<string, string> = {
   attendance: '/admin/attendance', 'attendance-reports': '/admin/attendance-reports', clients: '/admin/clients',
   'client-data': '/admin/client-data', 'team-target': '/admin/team-target', leads: '/admin/leads', settings: '/admin/settings',
   'team-performance': '/admin/team-performance',
-  'greater-rewards': '/admin/greater-rewards',
+  'greater-rewards': '/admin/greater-rewards', 'meeting-times': '/admin/meeting-times',
   'campaign-management': '/admin/campaign-management',
   'calling-reports': '/admin/calling-reports',
 };
@@ -89,6 +91,7 @@ export default function App() {
           <Route path="leads" element={<AdminPageAccess page="leads"><LeadsCRM /></AdminPageAccess>} />
           <Route path="campaign-management" element={<AdminPageAccess page="campaign-management"><CampaignManagement /></AdminPageAccess>} />
           <Route path="calling-reports" element={<AdminPageAccess page="calling-reports"><CallingReports /></AdminPageAccess>} />
+          <Route path="meeting-times" element={<AdminPageAccess page="meeting-times"><AdminMeetingTimes /></AdminPageAccess>} />
           <Route path="roles" element={<AdminPageAccess page="roles"><RolesCreation /></AdminPageAccess>} />
         </Route>
         <Route path="/app" element={<Guard role="employee"><Layout kind="employee" /></Guard>}>
@@ -97,6 +100,7 @@ export default function App() {
           <Route path="attendance" element={<Attendance />} />
           <Route path="lead-updates" element={<LeadUpdates />} />
           <Route path="calls" element={<Calls />} />
+          <Route path="meeting-times" element={<EmployeeMeetingTimes />} />
         </Route>
         <Route path="*" element={<Navigate to="/landing" replace />} />
       </Routes>
