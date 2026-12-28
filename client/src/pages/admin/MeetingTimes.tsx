@@ -7,7 +7,7 @@ import { fmtDate, fmtMinutes } from '../../utils/format';
 import { downloadPng } from '../../utils/exportPng';
 import EmployeeMeetingPng from '../../reports/EmployeeMeetingPng';
 
-type Person = { name: string; employeeId: string };
+type Person = { name: string };
 type Meeting = {
   id: string;
   dateKey: string;
@@ -18,7 +18,7 @@ type Meeting = {
   companyName: string;
   clientName: string;
   submittedBy: Person | null;
-  attendees: Person[];
+  attendees: string[];
 };
 const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
@@ -58,9 +58,9 @@ export default function MeetingTimes() {
         {loading && !reportData ? <div className="p-4"><Skeleton className="h-10 w-full" /></div> : !items.length ? <div className="p-4 text-sm text-slate-500">No meeting entries in this date range.</div> : (
           <table className="w-full min-w-[1150px]"><thead><tr>{['Date', 'BDE / submitted by', 'Meeting attended', 'From', 'To', 'Total time spent', 'Company', 'Client', 'All attendees'].map((heading) => <th key={heading} className="th">{heading}</th>)}</tr></thead>
             <tbody>{items.map((item) => <tr key={item.id}>
-              <td className="td">{fmtDate(item.dateKey)}</td><td className="td font-semibold">{item.submittedBy?.name || '—'}<div className="text-xs font-normal text-slate-500">{item.submittedBy?.employeeId}</div></td>
+              <td className="td">{fmtDate(item.dateKey)}</td>              <td className="td font-semibold">{item.submittedBy?.name || '—'}</td>
               <td className="td">{item.meetingType}</td><td className="td">{item.fromTime}</td><td className="td">{item.toTime}</td><td className="td">{fmtMinutes(item.durationMinutes)}</td>
-              <td className="td">{item.companyName}</td><td className="td">{item.clientName}</td><td className="td">{item.attendees.map((person) => person.name).join(', ') || '—'}</td>
+              <td className="td">{item.companyName}</td><td className="td">{item.clientName}</td><td className="td">{item.attendees.join(', ') || '—'}</td>
             </tr>)}</tbody>
           </table>
         )}

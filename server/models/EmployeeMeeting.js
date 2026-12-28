@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 const schema = new mongoose.Schema({
   submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   attendees: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+  attendeeNames: [{ type: String, trim: true, maxlength: 100 }],
   dateKey: { type: String, required: true, index: true },
   meetingType: { type: String, enum: ['G-Meet', 'Physical Meet', 'Conference', 'Company Meeting'], required: true },
   fromTime: { type: String, required: true },
