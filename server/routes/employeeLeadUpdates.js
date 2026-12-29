@@ -7,10 +7,13 @@ import path from 'node:path';
 import { z } from 'zod';
 import { EmployeeLeadUpdate } from '../models/EmployeeLeadUpdate.js';
 import { Attendance } from '../models/Attendance.js';
+import { SprintSubmission } from '../models/SprintSubmission.js';
 import { User } from '../models/User.js';
 import { audit } from '../models/AuditLog.js';
 import { blockIfMustChange, HttpError, requireAuth, requireRole, requireAdminPage, employeeScope, wrap } from '../middleware/auth.js';
 import { uploadRoot } from '../services/faceFiles.js';
+import { buildReport } from '../services/performance.js';
+import { sprintEligibleEmployeeFilter } from '../services/sprintEligibility.js';
 import { getSettings } from '../services/settings.js';
 import { businessDateKey, isValidDateKey, rangeKeys } from '../utils/time.js';
 
@@ -420,6 +423,38 @@ r.get('/admin/missing', requireAdminPage('leads'), wrap(async (req, res) => {
       employees: dayEmployees.sort((a, b) => a.name.localeCompare(b.name)),
     }));
   res.json({ ok: true, from, to, days });
+}));
+
+r.get('/admin/daily-sprint-summary', requireAdminPage('leads'), wrap(async (req, res) => {
+  const date = z.string().refine(isValidDateKey, 'Enter a valid date').parse(req.query.date);
+  const employees = await User.find({
+    ...leadEmployeeScope(req),
+    archived: false,
+    ...sprintEligibleEmployeeFilter,
+  }).select('_id name employeeId').sort({ name: 1 }).lean();
+  const settings = await getSettings();
+  const submissions = await SprintSubmission.find({
+    employee: { $in: employees.map((employee) => employee._id) },
+    dateKey: date,
+  }).lean();
+  const report = buildReport({
+    employees,
+    submissions,
+    from: date,
+    to: date,
+    today: date,
+    settings: { ...settings, workingDays: [0, 1, 2, 3, 4, 5, 6], holidays: [] },
+  });
+  res.json({
+    ok: true,
+    date,
+    employees: report.employees.map(({ employeeId, name, leads, confirmedPayments }) => ({
+      employeeId,
+      name,
+      leads,
+      confirmedPayments,
+    })),
+  });
 }));
 
 r.get('/admin/recipients', requireAdminPage('leads'), wrap(async (req, res) => {

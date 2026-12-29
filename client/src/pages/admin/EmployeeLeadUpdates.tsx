@@ -7,6 +7,7 @@ import { useFetch } from '../../components/useFetch';
 import { fmtDate } from '../../utils/format';
 import { downloadPng } from '../../utils/exportPng';
 import EmployeeLeadUpdatesPng, { EmployeeLeadUpdatesReportRow } from '../../reports/EmployeeLeadUpdatesPng';
+import EmployeeLeadDailyPng from '../../reports/EmployeeLeadDailyPng';
 import EmployeeLeadRecipientPng from '../../reports/EmployeeLeadRecipientPng';
 
 type Document = { id: string; name: string; mimeType: string; url: string };
@@ -232,14 +233,20 @@ export default function EmployeeLeadUpdates() {
   const [search, setSearch] = useState('');
   const [selectedRecipient, setSelectedRecipient] = useState('');
   const [selectedLead, setSelectedLead] = useState<LeadRow | null>(null);
-  const [exporting, setExporting] = useState<'png' | 'pdf' | 'excel' | 'missed-png' | 'recipient-png' | null>(null);
+  const [exporting, setExporting] = useState<'png' | 'pdf' | 'excel' | 'missed-png' | 'recipient-png' | 'daily-png' | null>(null);
   const reportRef = useRef<HTMLDivElement>(null);
   const recipientReportRef = useRef<HTMLDivElement>(null);
   const missedReportRef = useRef<HTMLDivElement>(null);
+  const dailyReportRef = useRef<HTMLDivElement>(null);
   const validRange = !!range.from && !!range.to && range.from <= range.to;
   const { data, loading, error, reload } = useFetch<{ items: LeadUpdate[] }>(validRange ? '/lead-updates/admin' : null, range);
   const recipients = useFetch<{ items: string[] }>('/lead-updates/admin/recipients');
   const missingReport = useFetch<MissingLeadsReport>(validRange ? '/lead-updates/admin/missing' : null, range);
+  const dailyReport = useFetch<{ ok: boolean; date: string; employees: { employeeId: string; name: string; leads: number; confirmedPayments: number }[] }>(
+    validRange && range.from === range.to ? '/lead-updates/admin/daily-sprint-summary' : null,
+    { date: range.from },
+  );
+  const dailyReportMatchesDate = dailyReport.data?.date === range.from && range.from === range.to;
   const missingReportMatchesRange = missingReport.data?.from === range.from && missingReport.data?.to === range.to;
   const exportMissedLeadsPng = async () => {
     if (!missedReportRef.current || !missingReportMatchesRange) return;
@@ -286,6 +293,17 @@ export default function EmployeeLeadUpdates() {
     setExporting('png');
     try {
       await downloadPng(reportRef.current, `Employee-Leads-${range.from}-to-${range.to}.png`);
+    } catch (exportError) {
+      toast(errMsg(exportError), 'err');
+    } finally {
+      setExporting(null);
+    }
+  };
+  const exportDailyPng = async () => {
+    if (!dailyReportRef.current || !dailyReportMatchesDate || !dailyReport.data?.employees.length) return;
+    setExporting('daily-png');
+    try {
+      await downloadPng(dailyReportRef.current, `Daily-Employee-Leads-${range.from}.png`);
     } catch (exportError) {
       toast(errMsg(exportError), 'err');
     } finally {
@@ -367,10 +385,13 @@ export default function EmployeeLeadUpdates() {
         <div><label className="label" htmlFor="employee-lead-to">To date</label><input id="employee-lead-to" type="date" min={range.from || undefined} max={today} className="input" value={range.to} onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))} /></div>
         <div className="flex flex-wrap items-end gap-2">
           <button type="button" className="btn btn-ghost !px-3" disabled={!validRange || loading || !!error || !allRows.length || exporting !== null} onClick={() => void exportPng()} title="Download PNG"><FiDownload />PNG</button>
+          <button type="button" className="btn btn-ghost !px-3" disabled={!dailyReportMatchesDate || dailyReport.loading || !!dailyReport.error || !dailyReport.data?.employees.length || exporting !== null} onClick={() => void exportDailyPng()} title="Download the selected day's lead and confirmed payment summary"><FiDownload />{exporting === 'daily-png' ? 'Preparing…' : 'Daily Leads PNG'}</button>
           <button type="button" className="btn btn-ghost !px-3" disabled={!validRange || loading || !!error || !allRows.length || exporting !== null} onClick={() => void exportPdf()} title="Download PDF"><FiDownload />PDF</button>
           <button type="button" className="btn btn-ghost !px-3" disabled={!validRange || loading || !!error || !allRows.length || exporting !== null} onClick={exportExcel} title="Download Excel"><FiDownload />Excel</button>
         </div>
         {range.from && range.to && range.from > range.to && <p className="text-sm text-red-600 sm:col-span-4">From date must be on or before To date.</p>}
+        {range.from !== range.to && <p className="text-xs text-slate-500 sm:col-span-4">Set From and To to the same date to download the daily leads PNG.</p>}
+        {dailyReport.error && range.from === range.to && <div className="sm:col-span-4"><ErrorBox text={dailyReport.error} onRetry={dailyReport.reload} /></div>}
         <p className="text-xs text-slate-500 sm:col-span-4">REPORT RANGE: {fmtDate(range.from)} – {fmtDate(range.to)} · {allRows.length} LEADS FROM {groups.length} EMPLOYEES</p>
       </section>
       <section className="card grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
@@ -436,6 +457,7 @@ export default function EmployeeLeadUpdates() {
       </section>
       <div className="pointer-events-none fixed -left-[12000px] top-0" aria-hidden="true">
         <EmployeeLeadUpdatesPng ref={reportRef} from={range.from} to={range.to} items={items} />
+        {dailyReportMatchesDate && dailyReport.data && <EmployeeLeadDailyPng ref={dailyReportRef} date={dailyReport.data.date} employees={dailyReport.data.employees} />}
         {selectedRecipient && <EmployeeLeadRecipientPng ref={recipientReportRef} name={selectedRecipient} from={range.from} to={range.to} rows={recipientRows} />}
       </div>
       {selectedLead && <LeadDetails row={selectedLead} onClose={() => setSelectedLead(null)} />}
