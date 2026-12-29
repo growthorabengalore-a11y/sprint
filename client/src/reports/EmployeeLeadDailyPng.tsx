@@ -12,6 +12,8 @@ const EmployeeLeadDailyPng = forwardRef<HTMLDivElement, {
   date: string;
   employees: EmployeeRow[];
 }>(({ date, employees }, ref) => {
+  const totalLeads = employees.reduce((total, employee) => total + employee.leads, 0);
+  const totalPayment = employees.reduce((total, employee) => total + employee.confirmedPayments, 0);
   const cell: React.CSSProperties = {
     border: '1px solid #cfd6e4',
     padding: '10px 12px',
@@ -24,6 +26,12 @@ const EmployeeLeadDailyPng = forwardRef<HTMLDivElement, {
       <div style={{ marginTop: 4, fontSize: 23, fontWeight: 800 }}>DAILY LEADS &amp; PAYMENT REPORT</div>
       <div style={{ marginTop: 5, fontSize: 12 }}>DATE: {fmtDate(date)}</div>
     </header>
+    <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
+      {[['TOTAL LEADS', totalLeads], ['TOTAL PAYMENT', inr(totalPayment)]].map(([label, value]) => <div key={String(label)} style={{ flex: 1, border: '1px solid #cfd6e4', borderRadius: 6, padding: '9px 10px', background: '#f8fafc' }}>
+        <div style={{ color: '#64748b', fontSize: 10, fontWeight: 700 }}>{label}</div>
+        <div style={{ marginTop: 3, color: '#9f1239', fontSize: 19, fontWeight: 800 }}>{value}</div>
+      </div>)}
+    </div>
     <table style={{ width: '100%', marginTop: 14, borderCollapse: 'collapse' }}>
       <thead><tr style={{ background: '#dfe6f3' }}>
         {['Name', 'Leads', 'Payment'].map((heading) => <th key={heading} style={{ ...cell, fontWeight: 800 }}>{heading}</th>)}
