@@ -1,0 +1,43 @@
+import { forwardRef } from 'react';
+import { fmtDate, inr, nowStamp } from '../utils/format';
+
+type EmployeeRow = {
+  employeeId: string;
+  name: string;
+  leads: number;
+  confirmedPayments: number;
+};
+
+const EmployeeLeadDailyPng = forwardRef<HTMLDivElement, {
+  date: string;
+  employees: EmployeeRow[];
+}>(({ date, employees }, ref) => {
+  const cell: React.CSSProperties = {
+    border: '1px solid #cfd6e4',
+    padding: '10px 12px',
+    fontSize: 14,
+    textAlign: 'left',
+  };
+  return <div ref={ref} style={{ width: 800, background: '#fff', fontFamily: 'Arial, sans-serif', color: '#1b2437', padding: 18 }}>
+    <header style={{ background: '#9f1239', color: '#fff', padding: '18px 20px' }}>
+      <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: 1 }}>GROWTHORA · EMPLOYEE LEADS</div>
+      <div style={{ marginTop: 4, fontSize: 23, fontWeight: 800 }}>DAILY LEADS &amp; PAYMENT REPORT</div>
+      <div style={{ marginTop: 5, fontSize: 12 }}>DATE: {fmtDate(date)}</div>
+    </header>
+    <table style={{ width: '100%', marginTop: 14, borderCollapse: 'collapse' }}>
+      <thead><tr style={{ background: '#dfe6f3' }}>
+        {['Name', 'Leads', 'Payment'].map((heading) => <th key={heading} style={{ ...cell, fontWeight: 800 }}>{heading}</th>)}
+      </tr></thead>
+      <tbody>{employees.map((employee, index) => <tr key={employee.employeeId} style={{ background: index % 2 ? '#f8fafc' : '#fff' }}>
+        <td style={{ ...cell, fontWeight: 700 }}>{employee.name}</td>
+        <td style={cell}>{employee.leads}</td>
+        <td style={cell}>{employee.confirmedPayments > 0 ? inr(employee.confirmedPayments) : 'NA'}</td>
+      </tr>)}
+        {!employees.length && <tr><td colSpan={3} style={{ ...cell, textAlign: 'center', color: '#64748b' }}>NO EMPLOYEES FOUND.</td></tr>}
+      </tbody>
+    </table>
+    <footer style={{ padding: '12px 2px 0', color: '#64748b', fontSize: 11 }}>Payments show confirmed daily sprint payments only · Generated {nowStamp()} (IST)</footer>
+  </div>;
+});
+
+export default EmployeeLeadDailyPng;
