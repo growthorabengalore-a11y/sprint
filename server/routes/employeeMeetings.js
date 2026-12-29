@@ -145,7 +145,11 @@ r.get('/admin', requireAuth, requireAdminPage('meeting-times'), wrap(async (req,
   if (!validDate(from) || !validDate(to) || from > to || rangeKeys(from, to).length > 400) {
     throw new HttpError(400, 'Invalid date range');
   }
-  const employees = await User.find({ ...employeeScope(req), archived: false }).select('_id');
+  const employees = await User.find({
+    ...employeeScope(req),
+    archived: false,
+    jobRole: /^(BDE|BDM)$/i,
+  }).sort({ jobRole: 1, name: 1 }).select('_id name jobRole').lean();
   const items = await EmployeeMeeting.find({
     submittedBy: { $in: employees.map((employee) => employee._id) },
     dateKey: { $gte: from, $lte: to },
@@ -153,7 +157,17 @@ r.get('/admin', requireAuth, requireAdminPage('meeting-times'), wrap(async (req,
     .populate('submittedBy', 'name')
     .populate('attendees', 'name')
     .lean();
-  res.json({ ok: true, from, to, items: items.map((item) => toView(item)) });
+  res.json({
+    ok: true,
+    from,
+    to,
+    employees: employees.map((employee) => ({
+      id: String(employee._id),
+      name: employee.name,
+      jobRole: employee.jobRole,
+    })),
+    items: items.map((item) => toView(item)),
+  });
 }));
 
 export default r;

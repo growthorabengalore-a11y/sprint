@@ -7,7 +7,8 @@ import { fmtDate, fmtMinutes } from '../../utils/format';
 import { downloadPng } from '../../utils/exportPng';
 import EmployeeMeetingPng from '../../reports/EmployeeMeetingPng';
 
-type Person = { name: string };
+type Person = { _id?: string; name: string };
+type Employee = { id: string; name: string; jobRole: string };
 type Meeting = {
   id: string;
   dateKey: string;
@@ -26,13 +27,14 @@ export default function MeetingTimes() {
   const [range, setRange] = useState({ from: todayKey(), to: todayKey() });
   const [exporting, setExporting] = useState(false);
   const queryValid = !!range.from && !!range.to && range.from <= range.to;
-  const { data, loading, error, reload } = useFetch<{ from: string; to: string; items: Meeting[] }>(queryValid ? '/employee-meetings/admin' : null, range);
+  const { data, loading, error, reload } = useFetch<{ from: string; to: string; employees: Employee[]; items: Meeting[] }>(queryValid ? '/employee-meetings/admin' : null, range);
   const reportData = data?.from === range.from && data?.to === range.to ? data : null;
   const items = reportData?.items || [];
+  const employees = reportData?.employees || [];
   const totalMinutes = items.reduce((total, item) => total + item.durationMinutes, 0);
   const reportRef = useRef<HTMLDivElement>(null);
   const exportPng = async () => {
-    if (!reportRef.current || !items.length) return;
+    if (!reportRef.current || !employees.length) return;
     setExporting(true);
     try {
       await downloadPng(reportRef.current, `Employee-Meeting-Times-${range.from}_${range.to}.png`);
@@ -49,7 +51,7 @@ export default function MeetingTimes() {
         <div><label className="label" htmlFor="meeting-report-from">From date</label><input id="meeting-report-from" type="date" className="input" value={range.from} onChange={(event) => setRange({ ...range, from: event.target.value })} /></div>
         <div><label className="label" htmlFor="meeting-report-to">To date</label><input id="meeting-report-to" type="date" className="input" value={range.to} onChange={(event) => setRange({ ...range, to: event.target.value })} /></div>
         <button type="button" className="btn btn-ghost self-end" disabled={!queryValid || loading} onClick={() => void reload()}><FiRefreshCw />Refresh</button>
-        <button type="button" className="btn btn-primary self-end" disabled={!items.length || exporting} onClick={() => void exportPng()}><FiDownload />{exporting ? 'Preparing…' : 'Download PNG report'}</button>
+        <button type="button" className="btn btn-primary self-end" disabled={!employees.length || exporting} onClick={() => void exportPng()}><FiDownload />{exporting ? 'Preparing…' : 'Download PNG report'}</button>
       </div>
       {!queryValid && <ErrorBox text="Choose a valid date range; the start date must not be after the end date." />}
       {error && <ErrorBox text={error} onRetry={() => void reload()} />}
@@ -65,7 +67,7 @@ export default function MeetingTimes() {
           </table>
         )}
       </section>
-      {!!reportData && <div className="pointer-events-none fixed -left-[12000px] top-0" aria-hidden="true"><EmployeeMeetingPng ref={reportRef} from={range.from} to={range.to} items={items} /></div>}
+      {!!reportData && <div className="pointer-events-none fixed -left-[12000px] top-0" aria-hidden="true"><EmployeeMeetingPng ref={reportRef} from={range.from} to={range.to} employees={employees} items={items} /></div>}
     </div>
   );
 }
