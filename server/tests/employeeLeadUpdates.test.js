@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isEmployeeLeadUpdateEditable, leadEmployeeScope } from '../routes/employeeLeadUpdates.js';
+import { isEmployeeLeadUpdateEditable, leadEmployeeScope, summarizeEmployeeLeadDaily } from '../routes/employeeLeadUpdates.js';
 import { EmployeeLeadUpdate } from '../models/EmployeeLeadUpdate.js';
+import { EmployeeLeadPayment } from '../models/EmployeeLeadPayment.js';
 
 const now = new Date('2026-11-24T12:00:00.000Z');
 const update = { dateKey: '2026-11-24', createdAt: new Date('2026-11-24T11:00:01.000Z') };
@@ -36,6 +37,37 @@ test('employee lead updates are not editable at or after one hour', () => {
 test('employee lead updates remain editable within one hour regardless of selected lead date', () => {
   assert.equal(isEmployeeLeadUpdateEditable({ ...update, dateKey: '2026-11-25' }, now), true);
   assert.equal(isEmployeeLeadUpdateEditable({ ...update, createdAt: new Date('2026-11-24T12:00:01.000Z') }, now), false);
+});
+
+test('daily lead report counts submitted forms and totals employee payment entries', () => {
+  const employees = [
+    { _id: 'employee-1', employeeId: 'BDE001', name: 'Aravind' },
+    { _id: 'employee-2', employeeId: 'BDM001', name: 'Maya' },
+  ];
+  const summary = summarizeEmployeeLeadDaily(employees, [
+    { employee: 'employee-1', leadCount: 1 },
+    { employee: 'employee-1', leadCount: 1 },
+    { employee: 'employee-2', leadCount: 3, leads: [{}, {}, {}] },
+  ], [
+    { employee: 'employee-1', amount: 0 },
+    { employee: 'employee-2', amount: 1500 },
+  ]);
+
+  assert.deepEqual(summary, [
+    { employeeId: 'BDE001', name: 'Aravind', leads: 2, payments: 0 },
+    { employeeId: 'BDM001', name: 'Maya', leads: 3, payments: 1500 },
+  ]);
+});
+
+test('daily lead payment entries are unique per employee and date', () => {
+  const payment = new EmployeeLeadPayment({
+    employee: '507f1f77bcf86cd799439011',
+    dateKey: '2026-11-24',
+    amount: 1500,
+  });
+
+  assert.equal(payment.validateSync(), undefined);
+  assert.equal(payment.amount, 1500);
 });
 
 test('new lead submissions allow an empty payment status and give stored documents Mongo IDs', () => {

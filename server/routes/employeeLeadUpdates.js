@@ -6,14 +6,12 @@ import multer from 'multer';
 import path from 'node:path';
 import { z } from 'zod';
 import { EmployeeLeadUpdate } from '../models/EmployeeLeadUpdate.js';
+import { EmployeeLeadPayment } from '../models/EmployeeLeadPayment.js';
 import { Attendance } from '../models/Attendance.js';
-import { SprintSubmission } from '../models/SprintSubmission.js';
 import { User } from '../models/User.js';
 import { audit } from '../models/AuditLog.js';
 import { blockIfMustChange, HttpError, requireAuth, requireRole, requireAdminPage, employeeScope, wrap } from '../middleware/auth.js';
 import { uploadRoot } from '../services/faceFiles.js';
-import { buildReport } from '../services/performance.js';
-import { sprintEligibleEmployeeFilter } from '../services/sprintEligibility.js';
 import { getSettings } from '../services/settings.js';
 import { businessDateKey, isValidDateKey, rangeKeys } from '../utils/time.js';
 
@@ -89,6 +87,28 @@ const leaderRemarksInput = z.object({
   leadStatus: z.enum(['Cold', 'Warm', 'Hot']).optional(),
   clientName: z.string().trim().max(100).optional(),
 }).strict();
+const paymentInput = z.object({
+  amount: z.number().int().min(1).max(100000000),
+  operation: z.enum(['add', 'set']),
+}).strict();
+
+export function summarizeEmployeeLeadDaily(employees, updates, payments) {
+  const rows = new Map(employees.map((employee) => [String(employee._id), {
+    employeeId: employee.employeeId,
+    name: employee.name,
+    leads: 0,
+    payments: 0,
+  }]));
+  for (const update of updates) {
+    const row = rows.get(String(update.employee));
+    if (row) row.leads += update.leadCount || update.leads?.length || 1;
+  }
+  for (const payment of payments) {
+    const row = rows.get(String(payment.employee));
+    if (row) row.payments += payment.amount || 0;
+  }
+  return [...rows.values()];
+}
 
 function safeUpdate(update, employee, editableUntil = null) {
   const leads = Array.isArray(update.leads) && update.leads.length
@@ -283,6 +303,31 @@ r.get('/my', requireRole('employee'), wrap(async (req, res) => {
   res.json({ ok: true, items });
 }));
 
+r.post('/payments', requireRole('employee'), wrap(async (req, res) => {
+  const { amount, operation } = paymentInput.parse(req.body);
+  const settings = await getSettings();
+  const dateKey = businessDateKey(new Date(), settings);
+  const filter = { employee: req.user._id, dateKey };
+  const update = {
+    $setOnInsert: filter,
+    ...(operation === 'add' ? { $inc: { amount } } : { $set: { amount } }),
+  };
+  let payment;
+  try {
+    payment = await EmployeeLeadPayment.findOneAndUpdate(
+      filter,
+      update,
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: false },
+    );
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const retryUpdate = operation === 'add' ? { $inc: { amount } } : { $set: { amount } };
+    payment = await EmployeeLeadPayment.findOneAndUpdate(filter, retryUpdate, { new: true, runValidators: true });
+  }
+  audit(req, 'employee_lead_payment_create', String(payment._id), { dateKey, amount, operation });
+  res.status(201).json({ ok: true, dateKey, amount: payment.amount });
+}));
+
 r.post('/', requireRole('employee'), uploadDocuments, wrap(async (req, res) => {
   const input = parseLeadInput(req.body);
   const lead = input.leads[0];
@@ -425,35 +470,32 @@ r.get('/admin/missing', requireAdminPage('leads'), wrap(async (req, res) => {
   res.json({ ok: true, from, to, days });
 }));
 
-r.get('/admin/daily-sprint-summary', requireAdminPage('leads'), wrap(async (req, res) => {
+r.get('/admin/daily-summary', requireAdminPage('leads'), wrap(async (req, res) => {
   const date = z.string().refine(isValidDateKey, 'Enter a valid date').parse(req.query.date);
   const employees = await User.find({
     ...leadEmployeeScope(req),
     archived: false,
-    ...sprintEligibleEmployeeFilter,
+    $and: [{
+      $or: [
+        { jobRole: /^BDE$/i },
+        { jobRole: /^BDM$/i },
+        { jobRole: null },
+        { jobRole: '' },
+      ],
+    }],
   }).select('_id name employeeId').sort({ name: 1 }).lean();
-  const settings = await getSettings();
-  const submissions = await SprintSubmission.find({
-    employee: { $in: employees.map((employee) => employee._id) },
-    dateKey: date,
-  }).lean();
-  const report = buildReport({
-    employees,
-    submissions,
-    from: date,
-    to: date,
-    today: date,
-    settings: { ...settings, workingDays: [0, 1, 2, 3, 4, 5, 6], holidays: [] },
-  });
+  const employeeIds = employees.map((employee) => employee._id);
+  const [updates, payments] = await Promise.all([
+    EmployeeLeadUpdate.find({
+      employee: { $in: employeeIds },
+      dateKey: date,
+    }).select('employee leadCount leads').lean(),
+    EmployeeLeadPayment.find({ employee: { $in: employeeIds }, dateKey: date }).select('employee amount').lean(),
+  ]);
   res.json({
     ok: true,
     date,
-    employees: report.employees.map(({ employeeId, name, leads, confirmedPayments }) => ({
-      employeeId,
-      name,
-      leads,
-      confirmedPayments,
-    })),
+    employees: summarizeEmployeeLeadDaily(employees, updates, payments),
   });
 }));
 
