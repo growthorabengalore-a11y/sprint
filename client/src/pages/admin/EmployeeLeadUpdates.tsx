@@ -242,8 +242,8 @@ export default function EmployeeLeadUpdates() {
   const { data, loading, error, reload } = useFetch<{ items: LeadUpdate[] }>(validRange ? '/lead-updates/admin' : null, range);
   const recipients = useFetch<{ items: string[] }>('/lead-updates/admin/recipients');
   const missingReport = useFetch<MissingLeadsReport>(validRange ? '/lead-updates/admin/missing' : null, range);
-  const dailyReport = useFetch<{ ok: boolean; date: string; employees: { employeeId: string; name: string; leads: number; confirmedPayments: number }[] }>(
-    validRange && range.from === range.to ? '/lead-updates/admin/daily-sprint-summary' : null,
+  const dailyReport = useFetch<{ ok: boolean; date: string; employees: { employeeId: string; name: string; leads: number; payments: number }[] }>(
+    validRange && range.from === range.to ? '/lead-updates/admin/daily-summary' : null,
     { date: range.from },
   );
   const dailyReportMatchesDate = dailyReport.data?.date === range.from && range.from === range.to;
@@ -385,7 +385,7 @@ export default function EmployeeLeadUpdates() {
         <div><label className="label" htmlFor="employee-lead-to">To date</label><input id="employee-lead-to" type="date" min={range.from || undefined} max={today} className="input" value={range.to} onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))} /></div>
         <div className="flex flex-wrap items-end gap-2">
           <button type="button" className="btn btn-ghost !px-3" disabled={!validRange || loading || !!error || !allRows.length || exporting !== null} onClick={() => void exportPng()} title="Download PNG"><FiDownload />PNG</button>
-          <button type="button" className="btn btn-ghost !px-3" disabled={!dailyReportMatchesDate || dailyReport.loading || !!dailyReport.error || !dailyReport.data?.employees.length || exporting !== null} onClick={() => void exportDailyPng()} title="Download the selected day's lead and confirmed payment summary"><FiDownload />{exporting === 'daily-png' ? 'Preparing…' : 'Daily Leads PNG'}</button>
+          <button type="button" className="btn btn-ghost !px-3" disabled={!dailyReportMatchesDate || dailyReport.loading || !!dailyReport.error || !dailyReport.data?.employees.length || exporting !== null} onClick={() => void exportDailyPng()} title="Download the selected day's submitted leads and employee-reported payments"><FiDownload />{exporting === 'daily-png' ? 'Preparing…' : 'Daily Leads PNG'}</button>
           <button type="button" className="btn btn-ghost !px-3" disabled={!validRange || loading || !!error || !allRows.length || exporting !== null} onClick={() => void exportPdf()} title="Download PDF"><FiDownload />PDF</button>
           <button type="button" className="btn btn-ghost !px-3" disabled={!validRange || loading || !!error || !allRows.length || exporting !== null} onClick={exportExcel} title="Download Excel"><FiDownload />Excel</button>
         </div>

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { FiCheckCircle, FiDownload, FiEdit2, FiPlus, FiRefreshCw, FiTrash2 } from 'react-icons/fi';
+import { FiCheckCircle, FiDollarSign, FiDownload, FiEdit2, FiPlus, FiRefreshCw, FiTrash2 } from 'react-icons/fi';
 import { useAuth } from '../../auth';
 import { api, errMsg } from '../../api';
 import { Combo, Confirm, Empty, ErrorBox, Modal, Skeleton, toast } from '../../components/ui';
@@ -200,6 +200,9 @@ export default function LeadUpdates() {
   const [exporting, setExporting] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [thankYou, setThankYou] = useState('');
+  const [paymentPrompt, setPaymentPrompt] = useState<'prompt' | 'lead-amount' | 'daily-total' | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentBusy, setPaymentBusy] = useState(false);
   const reportRef = useRef<HTMLDivElement>(null);
   const sortedItems = useMemo(() => [...(data?.items || [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [data]);
   const reportRange = useMemo(() => {
@@ -227,12 +230,35 @@ export default function LeadUpdates() {
       setEntering(false);
       setEditing(null);
       setThankYou(update ? '' : user.name);
+      if (!update) {
+        setPaymentAmount('');
+        setPaymentPrompt('prompt');
+      }
       toast(update ? 'Lead details updated.' : 'Lead submitted successfully.');
       await reload();
     } catch (requestError) {
       toast(errMsg(requestError), 'err');
     } finally {
       setBusy(false);
+    }
+  };
+  const savePayment = async (event: FormEvent) => {
+    event.preventDefault();
+    const amount = Number(paymentAmount);
+    if (!Number.isInteger(amount) || amount < 1) {
+      toast('Enter a valid payment amount.', 'err');
+      return;
+    }
+    setPaymentBusy(true);
+    try {
+      await api.post('/lead-updates/payments', { amount, operation: paymentPrompt === 'lead-amount' ? 'add' : 'set' });
+      setPaymentPrompt(null);
+      setPaymentAmount('');
+      toast('Today’s payment recorded.');
+    } catch (requestError) {
+      toast(errMsg(requestError), 'err');
+    } finally {
+      setPaymentBusy(false);
     }
   };
   const deleteUpdate = async () => {
@@ -271,6 +297,7 @@ export default function LeadUpdates() {
         <div><h1 className="text-2xl font-extrabold">Lead Updates</h1><p className="text-sm text-slate-500">Record and track the client leads you share.</p></div>
         <div className="flex gap-2">
           <button type="button" className="btn btn-ghost" disabled={loading} onClick={() => void reload()}><FiRefreshCw />Refresh</button>
+          <button type="button" className="btn btn-ghost" onClick={() => { setPaymentAmount(''); setPaymentPrompt('daily-total'); }}><FiDollarSign />Enter Today’s Payment</button>
           <button type="button" className="btn btn-primary" onClick={() => { setThankYou(''); setEntering(true); }}><FiPlus />Enter Leads</button>
         </div>
       </div>
@@ -310,6 +337,26 @@ export default function LeadUpdates() {
       {entering && <Modal title="Enter lead" wide onClose={() => setEntering(false)}><LeadForm employeeName={user.name} busy={busy} onClose={() => setEntering(false)} onSubmit={(input) => save(input)} /></Modal>}
       {editing && <Modal title={`Edit lead · ${fmtDate(editing.dateKey)}`} wide onClose={() => setEditing(null)}><LeadForm key={editing.id} employeeName={user.name} initial={editing} busy={busy} onClose={() => setEditing(null)} onSubmit={(input) => save(input, editing)} /></Modal>}
       {deleting && <Confirm title="Delete lead?" text={`Delete the lead for ${deleting.leads[0]?.companyName || 'this company'}? This cannot be undone.`} busy={busy} onNo={() => setDeleting(null)} onYes={() => void deleteUpdate()} />}
+      {paymentPrompt === 'prompt' && <Modal title="Any payment done today?" onClose={() => setPaymentPrompt(null)}>
+        <p className="mb-4 text-sm text-slate-600">Did you receive any payment today?</p>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn btn-ghost" onClick={() => setPaymentPrompt(null)}>No</button>
+          <button type="button" className="btn btn-primary" onClick={() => setPaymentPrompt('lead-amount')}>Yes</button>
+        </div>
+      </Modal>}
+      {(paymentPrompt === 'lead-amount' || paymentPrompt === 'daily-total') && <Modal title={paymentPrompt === 'lead-amount' ? 'Enter payment for this lead' : 'Enter today’s payment total'} onClose={() => setPaymentPrompt(null)}>
+        <form className="space-y-4" onSubmit={(event) => void savePayment(event)}>
+          <div>
+            <label className="label" htmlFor="daily-payment-amount">{paymentPrompt === 'lead-amount' ? 'Payment received for this lead (₹)' : 'Total payment received today (₹)'}</label>
+            <input id="daily-payment-amount" type="number" min="1" step="1" required className="input" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} />
+            {paymentPrompt === 'daily-total' && <p className="mt-1 text-xs text-slate-500">This replaces the current payment total for today.</p>}
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn btn-ghost" disabled={paymentBusy} onClick={() => setPaymentPrompt(null)}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={paymentBusy}>{paymentBusy ? 'Saving…' : 'Save payment'}</button>
+          </div>
+        </form>
+      </Modal>}
     </div>
   );
 }

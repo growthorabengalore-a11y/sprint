@@ -5,7 +5,7 @@ type EmployeeRow = {
   employeeId: string;
   name: string;
   leads: number;
-  confirmedPayments: number;
+  payments: number;
 };
 
 const EmployeeLeadDailyPng = forwardRef<HTMLDivElement, {
@@ -13,7 +13,7 @@ const EmployeeLeadDailyPng = forwardRef<HTMLDivElement, {
   employees: EmployeeRow[];
 }>(({ date, employees }, ref) => {
   const totalLeads = employees.reduce((total, employee) => total + employee.leads, 0);
-  const totalPayment = employees.reduce((total, employee) => total + employee.confirmedPayments, 0);
+  const totalPayment = employees.reduce((total, employee) => total + employee.payments, 0);
   const cell: React.CSSProperties = {
     border: '1px solid #cfd6e4',
     padding: '10px 12px',
@@ -39,12 +39,17 @@ const EmployeeLeadDailyPng = forwardRef<HTMLDivElement, {
       <tbody>{employees.map((employee, index) => <tr key={employee.employeeId} style={{ background: index % 2 ? '#f8fafc' : '#fff' }}>
         <td style={{ ...cell, fontWeight: 700 }}>{employee.name}</td>
         <td style={cell}>{employee.leads}</td>
-        <td style={cell}>{employee.confirmedPayments > 0 ? inr(employee.confirmedPayments) : 'NA'}</td>
+        <td style={cell}>{inr(employee.payments)}</td>
       </tr>)}
         {!employees.length && <tr><td colSpan={3} style={{ ...cell, textAlign: 'center', color: '#64748b' }}>NO EMPLOYEES FOUND.</td></tr>}
       </tbody>
+      {!!employees.length && <tfoot><tr style={{ background: '#dfe6f3', fontWeight: 800 }}>
+        <td style={cell}>Total</td>
+        <td style={cell}>{totalLeads}</td>
+        <td style={cell}>{inr(totalPayment)}</td>
+      </tr></tfoot>}
     </table>
-    <footer style={{ padding: '12px 2px 0', color: '#64748b', fontSize: 11 }}>Payments show confirmed daily sprint payments only · Generated {nowStamp()} (IST)</footer>
+    <footer style={{ padding: '12px 2px 0', color: '#64748b', fontSize: 11 }}>Leads count submitted lead forms; payments are employee-reported for the selected date · Generated {nowStamp()} (IST)</footer>
   </div>;
 });
 
